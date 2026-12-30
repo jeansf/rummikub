@@ -6,6 +6,7 @@ import { letterTile } from './tile.ts';
 
 const LEVELS = ['Tranquilo', 'Esperto', 'Implacável'];
 
+const wall = () => h('div', { class: 'wall', 'aria-hidden': 'true' }, h('i'), h('b'));
 const logo = () => h('h1', { class: 'logo', 'aria-label': 'Cobogó' }, ...[...'COBOGÓ'].map((l, i) => letterTile(l, [3, 0, 2, 1, 3, 0][i])));
 
 function choice<T>(label: string, items: [string, T][], value: T, pick: ((v: T) => void) | null) {
@@ -54,7 +55,7 @@ export function home(code: string, go: { create(): void; join(code: string): voi
   const create = h('button', { class: `wide ${code ? '' : 'primary'}`, onclick: named(go.create) }, 'Criar uma sala');
 
   return h('main', { class: 'home' },
-    h('div', { class: 'wall', 'aria-hidden': 'true' }),
+    wall(),
     h('section', { class: 'card' },
       logo(),
       h('p', { class: 'lead' }, code ? `Você foi chamado para a sala ${code}.` : 'Junte sequências e trincas, remonte a mesa e fique sem pedras antes dos outros.'),
@@ -86,12 +87,14 @@ export function lobby(room: Snapshot, send: (m: ClientMsg) => void, leave: () =>
   });
   const set = <K extends keyof Options>(k: K) => (host ? (v: Options[K]) => send({ t: 'options', options: { ...room.options, [k]: v } }) : null);
   return h('main', { class: 'home' },
-    h('div', { class: 'wall', 'aria-hidden': 'true' }),
+    wall(),
     h('section', { class: 'card lobby' },
+      h('div', { class: 'side' },
       h('p', { class: 'lead' }, 'Código da sala'),
       h('h1', { class: 'logo', 'aria-label': room.code }, ...[...room.code].map((l, i) => letterTile(l, i))),
       h('button', { class: 'wide', onclick: invite }, 'Convidar pelo link'),
-      h('ul', { class: 'seats' }, ...seats),
+      h('ul', { class: 'seats' }, ...seats),),
+      h('div', { class: 'side' },
       host && room.seats.length < MAX_SEATS && h('div', { class: 'choice' }, h('span', {}, 'Pôr computador'),
         h('div', { class: 'segments' }, ...LEVELS.map((l, level) => h('button', { onclick: () => send({ t: 'bot', level }) }, l)))),
       choice('Abertura', [['Livre', 0], ['30 pontos', 30], ['50 pontos', 50]], room.options.open, set('open')),
@@ -101,5 +104,5 @@ export function lobby(room: Snapshot, send: (m: ClientMsg) => void, leave: () =>
         ? h('button', { class: 'primary wide', disabled: room.seats.length < 2, onclick: () => send({ t: 'start' }) }, room.seats.length < 2 ? 'Esperando mais alguém' : 'Começar a partida')
         : h('p', { class: 'waiting' }, `${room.seats[0].name} vai começar a partida.`),
       h('footer', {}, h('button', { class: 'link', onclick: showRules }, 'Como jogar'), h('button', { class: 'link', onclick: leave }, 'Sair da sala')),
-    ));
+      )));
 }
