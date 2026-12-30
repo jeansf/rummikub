@@ -16,8 +16,9 @@ O motor compilado (`src/engine.wasm`) vai no repositório, então Rust só é pr
 
 ```sh
 npm run engine   # recompila o motor (alvo wasm32-unknown-unknown)
-npm test         # testes do motor
+npm test         # testes do motor e das prateleiras da mão
 npm run e2e      # duas pessoas jogando uma rodada inteira, em navegadores separados
+npm run e2e:movimentos   # arrastar, encaixar, dividir e arrumar a mão, em três tamanhos de tela
 ```
 
 No `e2e`, `CHROME=caminho` escolhe o navegador, `REAL=1` usa o serviço público do PeerJS e `SITE=endereço` testa uma página publicada.
@@ -28,11 +29,12 @@ No `e2e`, `CHROME=caminho` escolhe o navegador, `REAL=1` usa o serviço público
 
 | Parte | Onde |
 | --- | --- |
-| Conjuntos, pontos e arrumação automática | `engine/src/tiles.rs` |
+| Conjuntos, pontos, encaixe e divisão das pedras | `engine/src/tiles.rs` |
 | Solucionador: a melhor mesa possível com as pedras dadas | `engine/src/solver.rs` |
 | Partida, computador e o que cada um pode ver | `engine/src/game.rs` |
 | Sala: lugares, relógio, quem caiu | `src/room.ts` |
 | Ligação entre os navegadores | `src/net.ts` |
+| Mão em até três prateleiras | `src/rack.ts` |
 | Mesa: arrastar, tocar, animar | `src/board.ts` |
 
 O navegador de quem cria a sala é o árbitro: guarda a partida, confere cada jogada e manda a cada pessoa só as pedras dela.

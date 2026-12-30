@@ -1,6 +1,6 @@
 {
   "name": "cobogo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,12 +8,13 @@
   },
   "scripts": {
     "engine": "bash scripts/build-engine.sh",
-    "test": "bash scripts/test-engine.sh",
+    "test": "bash scripts/test-engine.sh && node --test src/*.test.ts",
     "check": "tsc --noEmit",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "e2e": "vite build && node e2e/partida.ts",
+    "e2e:movimentos": "vite build && node e2e/movimentos.ts",
     "publicar": "bash scripts/publish.sh"
   },
   "dependencies": {

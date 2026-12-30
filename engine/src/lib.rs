@@ -9,7 +9,7 @@ use game::{Game, Options};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use tiles::{Set, Tile, TILES};
+use tiles::{Set, Spot, Tile, TILES};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
@@ -23,7 +23,10 @@ enum Ask {
     Draft { game: Game, player: usize, table: Vec<Set> },
     View { game: Game, player: usize },
     Values { table: Vec<Set> },
-    Arrange { tiles: Vec<Tile> },
+    /// Leva pedras para um lugar da mesa.
+    Place { table: Vec<Set>, ids: Vec<Tile>, spot: Spot },
+    /// Separa a mão em combinações prontas, começos e avulsas.
+    Sort { hand: Vec<Tile> },
     Hint { table: Vec<Set>, hand: Vec<Tile>, opened: bool, open: i32 },
 }
 
@@ -75,9 +78,17 @@ fn answer(input: &[u8]) -> Result<Value, String> {
             out(&game.view(player))
         }
         Ask::Values { table } => out(&table.iter().map(|s| tiles::value(s)).collect::<Vec<_>>()),
-        Ask::Arrange { tiles } => {
-            known(tiles.iter())?;
-            out(&tiles::arrange(&tiles))
+        Ask::Place { table, ids, spot } => {
+            known(table.iter().flatten())?;
+            known(ids.iter())?;
+            if ids.is_empty() {
+                return Err("Nenhuma pedra para mover.".into());
+            }
+            out(&tiles::place(&table, &ids, spot))
+        }
+        Ask::Sort { hand } => {
+            known(hand.iter())?;
+            out(&tiles::sort_out(&hand, true))
         }
         Ask::Hint { table, hand, opened, open } => {
             known(table.iter().flatten().chain(&hand))?;

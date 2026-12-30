@@ -2,6 +2,8 @@ import wasmUrl from './engine.wasm?url';
 
 export type Tile = number;
 export type Table = Tile[][];
+/** Onde as pedras caem: num conjunto ou num espaço vazio antes do conjunto `at`. */
+export type Spot = { set: { at: number; front: boolean } } | { new: { at: number } };
 export interface Rules { deal: number; open: number }
 export interface Last { player: number; kind: 'draw' | 'pass' | 'play'; tiles: Tile[] }
 export interface Over { winner: number; delta: number[]; left: number[]; blocked: boolean }
@@ -72,7 +74,9 @@ export const engine = {
   draft: (game: Game, player: number, table: Table) => ask<Tile[]>('draft', { game, player, table }),
   view: (game: Game, player: number) => ask<View>('view', { game, player }),
   values: (table: Table) => ask<(number | null)[]>('values', { table }),
-  arrange: (tiles: Tile[]) => ask<Table>('arrange', { tiles }),
+  place: (table: Table, ids: Tile[], spot: Spot) => ask<Table>('place', { table, ids, spot }),
+  /** A mão separada em combinações prontas, começos de combinação e avulsas. */
+  sort: (hand: Tile[]) => ask<Table>('sort', { hand }),
   hint: (table: Table, hand: Tile[], opened: boolean, open: number) => ask<Table | null>('hint', { table, hand, opened, open }),
 };
 

@@ -57,11 +57,12 @@ button.tile, button.tile:hover:not(:disabled) { background: radial-gradient(120%
 .tile.back { background: var(--blue) linear-gradient(#fff2, #0002); box-shadow: 0 3px 0 var(--night); }
 .tile.back::after { content: ''; position: absolute; inset: 12%; background: var(--sky); mask: var(--block) center / 100% auto; }
 .tile.picked { translate: 0 calc(var(--w) * -.16); outline: 3px solid var(--sun); outline-offset: 1px; }
-.tile.held { opacity: .25; }
+.tile.held { opacity: .28; }
 .table .tile.laid { box-shadow: 0 calc(var(--w) * .07) 0 #cdbf9f, 0 0 0 2px var(--sun); }
 .rack .tile.fresh::after { content: ''; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: var(--sun); border: 2px solid var(--deep); }
 .ghost { position: fixed; z-index: 90; left: 0; top: 0; display: flex; gap: 2px; pointer-events: none; }
-.ghost .tile { translate: calc(var(--w) * -.5) calc(var(--w) * -.95); rotate: -3deg; }
+.ghost .tile { translate: calc(var(--w) * -.5) calc(var(--w) * -.67); rotate: -2deg; scale: 1.08; animation: lift .12s; box-shadow: 0 calc(var(--w) * .07) 0 #cdbf9f, 0 calc(var(--w) * .34) calc(var(--w) * .4) rgb(3 14 30 / .45); }
+@keyframes lift { from { scale: 1; rotate: 0deg; } }
 .flying { position: fixed; z-index: 80; left: 0; top: 0; --w: 30px; pointer-events: none; }
 .sample { display: flex; flex-wrap: wrap; gap: 5px 3px; --w: 30px; }
 
@@ -99,7 +100,7 @@ button.tile, button.tile:hover:not(:disabled) { background: radial-gradient(120%
 .offline { opacity: .55; }
 
 /* ---- mesa ---- */
-.game { position: relative; height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; background: var(--night); overflow: hidden;
+.game { position: relative; height: 100dvh; display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); background: var(--night); overflow: hidden;
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .game header { display: flex; align-items: center; gap: 18px; padding: 6px 14px; }
 .title { display: flex; align-items: baseline; gap: 12px; flex: 1; min-width: 0; white-space: nowrap; color: var(--sky); font-size: 14px; }
@@ -114,30 +115,40 @@ button.tile, button.tile:hover:not(:disabled) { background: radial-gradient(120%
 .who small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .count { min-width: 27px; height: 34px; padding: 0 5px; border-radius: 6px; display: grid; place-items: center; background: var(--glaze); color: var(--ink); font-weight: 800; box-shadow: 0 2px 0 #cdbf9f; }
 .score { font-size: 13px; color: var(--sky); white-space: nowrap; }
-.table { position: relative; margin: 0 10px; border-radius: 20px; padding: 12px; overflow-y: auto; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 10px 10px;
-  background: radial-gradient(90% 120% at 25% 0, #2a75bd, #164f8c 60%, #103f73); box-shadow: inset 0 2px 14px rgb(3 14 30 / .5); isolation: isolate; }
+.table { position: relative; margin: 0 10px; border-radius: 20px; padding: 12px; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 10px; touch-action: none;
+  background: radial-gradient(90% 120% at 25% 0, #2a75bd, #164f8c 60%, #103f73); box-shadow: inset 0 2px 14px rgb(3 14 30 / .5); }
+/* Só rola quando nem a menor pedra cabe: rolagem cortaria as pedras que vêm da mão. */
+.table.full { overflow: hidden auto; touch-action: pan-y; align-content: start; }
 /* Luz da tarde entrando pelo cobogó. */
-.table::before { content: ''; position: absolute; z-index: -1; inset: -20% -10%; background: linear-gradient(100deg, rgb(255 223 142 / .2), rgb(255 223 142 / .03) 70%); mask: var(--block) 0 0 / 150px; mask-mode: alpha; transform: skewX(-22deg); pointer-events: none; mask-composite: exclude; }
-.table { overflow-x: hidden; }
-.table.bare::after { content: 'A mesa está vazia'; color: rgb(251 246 233 / .55); font-size: 18px; }
+.light { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.light::before { content: ''; position: absolute; inset: -20% -10%; background: linear-gradient(100deg, rgb(255 223 142 / .2), rgb(255 223 142 / .03) 70%); mask: var(--block) 0 0 / 150px; transform: skewX(-22deg); }
+.table.bare::after { position: relative; content: 'A mesa está vazia'; color: rgb(251 246 233 / .55); font-size: 18px; }
 .table.aim { box-shadow: inset 0 0 0 3px var(--sun); }
-.set { display: flex; gap: 2px; padding: 5px 5px 8px; border-radius: 12px; border: 2px solid transparent; background: rgb(7 31 61 / .28); }
+.set { position: relative; display: flex; gap: 2px; padding: 5px 5px 14px; border-radius: 12px; border: 2px solid transparent; background: rgb(7 31 61 / .28); transition: background .12s, border-color .12s; }
+/* Alça: por ela se leva o conjunto inteiro. */
+.table.mine .set:not(.locked) { cursor: grab; }
+.table.mine .set:not(.locked)::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: rgb(156 198 236 / .5); }
 .set.broken { border: 2px dashed #ff9ec7; background: rgb(192 31 110 / .25); }
 .set.locked { opacity: .72; }
-.set.aim { border-color: var(--sun); background: rgb(255 201 60 / .2); }
-.dock { padding: 8px 14px 10px; display: grid; gap: 8px; }
+.set.can { border: 2px solid rgb(255 201 60 / .65); }
+.set.aim { border: 2px solid var(--glaze); background: rgb(251 246 233 / .16); }
+.set.aim.good { border-color: var(--sun); background: rgb(255 201 60 / .38); }
+.dock { padding: 8px 14px 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .clock { height: 5px; border-radius: 3px; background: rgb(156 198 236 / .15); overflow: hidden; margin: 0 2px; }
 .clock i { display: block; height: 100%; border-radius: 3px; background: var(--sky); transform-origin: left; }
 .mine .clock i { background: var(--sun); }
 .tools { display: flex; align-items: center; gap: 8px; }
 .status { flex: 1; font-weight: 650; font-size: 17px; color: var(--sky); } .mine .status { color: var(--glaze); }
 .main { min-width: 172px; }
-.rack { display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 9px 5px; padding: 12px; min-height: 84px; border-radius: 16px; position: relative; touch-action: none;
-  background: linear-gradient(#e9edf0, #c3ccd4); box-shadow: inset 0 -6px 0 #97a4b0, inset 0 2px 0 #fff; }
-.rack.aim { outline: 3px solid var(--sun); }
+.rack { display: grid; grid-template-columns: repeat(var(--cols), var(--w)); grid-template-rows: repeat(var(--rows), calc(var(--w) * 1.34)); justify-content: center; gap: 11px 5px; padding: 10px 14px 13px; width: 100%; max-width: 1180px; margin: 0 auto; border-radius: 16px; position: relative; touch-action: none;
+  background: linear-gradient(#dfe5ea, #c3ccd4); box-shadow: inset 0 2px 0 #fff, 0 4px 0 #97a4b0; }
+.shelf { grid-column: 1 / -1; margin: 0 -8px -7px; border-radius: 8px; background: linear-gradient(#aebac5, #cbd4db 45%, #d8dfe5); box-shadow: inset 0 2px 5px rgb(23 38 61 / .28), 0 2px 0 #f4f7f9; }
+.rack .tile { z-index: 1; }
+.rack.aim { box-shadow: inset 0 2px 0 #fff, 0 0 0 3px var(--sun); }
 .rack .tile { box-shadow: 0 calc(var(--w) * .07) 0 #cdbf9f, 0 calc(var(--w) * .11) calc(var(--w) * .12) rgb(23 38 61 / .4); }
+.rack .tile.ready { box-shadow: 0 calc(var(--w) * .09) 0 #e0a200, 0 calc(var(--w) * .13) calc(var(--w) * .12) rgb(23 38 61 / .4); }
 .sorts { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 14px; color: var(--sky); }
-.sorts button { min-height: 32px; padding: 4px 12px; }
+.sorts button { min-height: 32px; }
 .reopen { position: absolute; left: 50%; bottom: 40%; translate: -50% 0; z-index: 20; }
 
 /* ---- janelas e avisos ---- */
@@ -170,13 +181,13 @@ dialog h2 { font-size: 26px; font-weight: 800; line-height: 1.15; margin-bottom:
   .who { padding-left: 4px; font-size: 14px; } .who small { font-size: 11px; }
   .table { margin: 0 6px; border-radius: 14px; }
   .dock { padding: 6px 8px 8px; gap: 6px; }
+  .rack { gap: 11px 3px; padding: 9px 8px 12px; } .shelf { margin: 0 -5px -7px; }
   .tools { flex-wrap: wrap; gap: 6px; } .status { flex: 1 0 100%; font-size: 15px; }
   .tools button { flex: 1; padding: 8px 6px; font-size: 14px; } .main { min-width: 38%; }
-  .rack { padding: 10px 8px 14px; gap: 7px 4px; }
 }
 /* Celular deitado: tudo o que não é pedra encolhe. */
 @media (max-height: 480px) {
   .game header { padding: 0 10px; } .rivals { padding: 0 10px 4px; } .chip { padding: 2px 8px 2px 4px; } .chip .avatar { display: none; }
-  .count { height: 26px; } .sorts { display: none; } .dock { padding: 4px 10px 6px; gap: 4px; } .tools button { min-height: 34px; padding: 4px 12px; } .rack { padding: 6px 8px 10px; min-height: 0; }
+  .count { height: 26px; } .sorts { display: none; } .dock { padding: 4px 10px 6px; gap: 4px; } .tools button { min-height: 34px; padding: 4px 12px; } .rack { padding: 6px 14px 10px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
