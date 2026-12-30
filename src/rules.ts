@@ -23,6 +23,7 @@ export function showRules() {
     h('h3', {}, 'Como mexer nas pedras'),
     p('Arraste a pedra para um conjunto ou para um espaço vazio da mesa. Ou toque para escolher uma ou mais e toque no destino.'),
     p('Dois toques numa pedra da mão a levam para onde ela encaixa, ou baixam a combinação pronta de que ela faz parte. Dois toques numa pedra da mesa escolhem o conjunto inteiro, que também anda se for arrastado pela alça de baixo.'),
+    p('A mesa tem quantas fileiras você quiser: leve uma combinação para outra fileira, para o meio de duas ou para “Nova fileira”. Isso só muda a sua tela, então dá para arrumar a mesa até na vez dos outros.'),
     p('O jogo ordena cada conjunto, divide uma sequência quando entra uma pedra repetida e a religa quando a que faltava volta. O que não combina fica ao lado. Borda rosa tracejada é conjunto por terminar.'),
     p('A mão fica em até três prateleiras. Arrume por combinações, naipe ou número, ou arraste as pedras para a casa que quiser. A base amarela marca as combinações prontas.'),
     h('h3', {}, 'Pontos'),

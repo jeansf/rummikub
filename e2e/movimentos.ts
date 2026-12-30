@@ -31,7 +31,14 @@ async function open(hand: number[], table: number[][], viewport = { width: 1200,
   return page;
 }
 const still = (p: Page) => p.waitForFunction(() => !document.getAnimations().some((a) => (a.effect as KeyframeEffect).target instanceof HTMLButtonElement && a.playState === 'running'));
-const sets = (p: Page) => p.locator('.set').evaluateAll((els) => els.map((s) => [...s.querySelectorAll<HTMLElement>('.tile')].map((t) => Number(t.dataset.id))));
+/** Na ordem da partida, que não é a da tela. */
+const sets = (p: Page) => p.locator('.set').evaluateAll((els) => els.sort((a, b) => Number((a as HTMLElement).dataset.index) - Number((b as HTMLElement).dataset.index)).map((s) => [...s.querySelectorAll<HTMLElement>('.tile')].map((t) => Number(t.dataset.id))));
+/** O primeiro número de cada conjunto, fileira por fileira. */
+const lines = (p: Page) => p.locator('.line').evaluateAll((els) => els.map((l) => [...l.querySelectorAll('.set')].map((s) => Number(s.querySelector<HTMLElement>('.tile')!.dataset.id))));
+const grip = async (p: Page, first: number) => {
+  const r = (await p.locator(`.set:has(${tile(first).replace('.game ', '')})`).boundingBox())!;
+  return { x: r.x + r.width / 2, y: r.y + r.height - 5 };
+};
 const middle = async (p: Page, sel: string) => {
   const r = (await p.locator(sel).boundingBox())!;
   return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -85,13 +92,25 @@ try {
   assert((await sets(p)).some((s) => String(s) === String(run(MAR, 4, 8))));
   ok('tirar do meio separa; devolver religa');
 
-  // O conjunto inteiro pela alça.
+  // Pela alça, a combinação vai para outra fileira, para o meio de duas ou para uma nova.
   await still(p);
-  const last = (await p.locator('.set').last().boundingBox())!;
-  const first = (await p.locator('.set').first().boundingBox())!;
-  await drag(p, { x: last.x + last.width / 2, y: last.y + last.height - 5 }, { x: first.x - 40, y: first.y + first.height / 2 });
-  assert.deepEqual((await sets(p))[0], run(FLOR, 1, 3));
-  ok('a alça leva o conjunto inteiro para onde foi solto');
+  const total = (await sets(p)).length;
+  const before = JSON.stringify(await sets(p));
+  const box = async (k: number) => (await p.locator('.line').nth(k).boundingBox())!;
+  const top = await box(0);
+  await drag(p, await grip(p, FLOR + 0), { x: top.x + 60, y: top.y + top.height / 2 });
+  assert.equal((await lines(p))[0][0], FLOR + 0, 'começo da primeira fileira');
+  let count = (await lines(p)).length;
+  await drag(p, await grip(p, FLOR + 0), '.new-line', 'fileira-nova');
+  assert.deepEqual((await lines(p)).at(-1), [FLOR + 0]);
+  assert.equal((await lines(p)).length, count + 1);
+  const [one, two] = [await box(0), await box(1)];
+  await drag(p, await grip(p, FLOR + 0), { x: one.x + 300, y: (one.y + one.height + two.y) / 2 }, 'entre-fileiras');
+  assert.deepEqual((await lines(p))[1], [FLOR + 0]);
+  assert.equal((await lines(p)).flat().length, total);
+  assert.equal(JSON.stringify(await sets(p)), before, 'arrumar não é jogada');
+  if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/fileiras.png` });
+  ok('levar a combinação para outra fileira, para o meio de duas e para uma nova');
 
   // Pedra da mesa não vai para a mão; a da mão volta.
   await drag(p, tile(SOL + 3), '.rack');
@@ -111,6 +130,39 @@ try {
   assert.equal(await p.locator('.rack .tile').count(), hand.length);
   ok('a pedra fica na casa em que foi solta');
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/mao.png` });
+
+  // Fora da vez, e antes de abrir: a mesa continua arrumável, mas as combinações não mudam.
+  const w = await open(hand, [run(SOL, 4, 6), trio, run(MAR, 4, 8)]);
+  count = (await lines(w)).length;
+  await w.click('.main');
+  await w.waitForSelector('.game:not(.mine)');
+  await still(w);
+  await drag(w, await grip(w, SOL + 3), '.new-line');
+  assert.deepEqual((await lines(w)).at(-1), [SOL + 3]);
+  await w.waitForSelector('.game.mine', { timeout: 15_000 });
+  await still(w);
+  assert.equal((await lines(w)).findIndex((l) => l.includes(SOL + 3)) > 0, true);
+  const kept = await lines(w);
+  await w.reload();
+  await w.waitForSelector('.game.mine');
+  assert.deepEqual(await lines(w), kept);
+  ok('arrumar a mesa na vez do outro, e a arrumação fica, até recarregando');
+
+  // Mesa cheia: várias fileiras, tudo dentro da mesa, em cada tamanho de tela.
+  const full = [...[0, 1, 2, 3].flatMap((s) => [run(s * 13, 1, 4), run(s * 13, 5, 8), run(s * 13, 9, 13)]), ...[1, 2, 3, 4, 5, 6].map((n) => [0, 1, 2].map((s) => OUTRA + s * 13 + n - 1))];
+  for (const [name, viewport, max] of [['pc', { width: 1280, height: 760 }, 18], ['cel', { width: 390, height: 844 }, 12], ['deitado', { width: 844, height: 390 }, 10]] as const) {
+    for (const n of [3, 6, max]) {
+      const q = await open([104, 105], full.slice(0, n), viewport, name !== 'pc');
+      const r = await q.evaluate(() => {
+        const m = document.querySelector('.table')!.getBoundingClientRect();
+        const all = [...document.querySelectorAll('.set')].map((e) => e.getBoundingClientRect());
+        return { full: !!document.querySelector('.table.full'), rows: document.querySelectorAll('.line').length, out: all.filter((b) => b.left < m.left || b.right > m.right || (!document.querySelector('.table.full') && (b.top < m.top || b.bottom > m.bottom))).length, w: document.querySelector('.set .tile')!.getBoundingClientRect().width };
+      });
+      console.log(`ok   ${name}, ${n} combinações: ${r.rows} fileiras, pedra de ${r.w} px${r.full ? ', com rolagem' : ''}`);
+      if (process.env.SHOTS) await q.screenshot({ path: `${process.env.SHOTS}/mesa-${name}-${n}.png` });
+      assert(r.out === 0 && (n > 6 || !r.full), JSON.stringify(r));
+    }
+  }
 
   // Com o dedo: a pedra sobe um pouco para não ficar escondida, e a página não rola no lugar dela.
   const c = await open(hand, [run(SOL, 4, 6), trio], { width: 390, height: 844 }, true);

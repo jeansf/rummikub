@@ -1,5 +1,6 @@
 import { dialog, h, toast } from './dom.ts';
 import { engine, isJoker, numberOf, suitOf, type Spot, type Table, type Tile, type View } from './engine.ts';
+import { arrange as arrangeLines, compact, type Drop, type Lines } from './lines.ts';
 import { insert, organise, settle, type Grid, type Slots } from './rack.ts';
 import type { ClientMsg, Snapshot } from './room.ts';
 import { showRules } from './rules.ts';
@@ -7,7 +8,8 @@ import { isMuted, sound, toggleMute } from './sound.ts';
 import { tileButton, tilePicture } from './tile.ts';
 
 type Work = { table: Table; hand: Tile[] };
-type Target = Spot | { hand: number };
+/** Num espaço vazio, `drop` diz em que fileira. */
+type Target = { set: { at: number; front: boolean } } | { new: { at: number }; drop: Drop } | { hand: number };
 type Order = 'sets' | 'suit' | 'number';
 interface Drag {
   ids: Tile[];
@@ -27,6 +29,8 @@ interface Drag {
 const RATIO = 1.34;
 /** Espaço entre as pedras da mão. */
 const gap = () => (innerWidth <= 720 ? 3 : 5);
+/** A menor pedra da mesa; abaixo disso ela rola. */
+const MIN = 22;
 /** Distância em que um conjunto ainda puxa a pedra. */
 const MAGNET = 16;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -48,7 +52,11 @@ export class Board {
   private ready = new Set<Tile>();
   private rackWidth = 0;
   private tableSize = 56;
+  /** Pela ordem da partida, que não é a da tela. */
   private setEls: HTMLElement[] = [];
+  private lineEls: HTMLElement[] = [];
+  private lines: Lines = [];
+  private rows: number[][] = [];
   private tap: { id: Tile; at: number } | null = null;
   private sent = false;
   private tiles = new Map<Tile, HTMLButtonElement>();
@@ -63,6 +71,8 @@ export class Board {
   private rivals = h('ol', { class: 'rivals' });
   private light = h('div', { class: 'light' });
   private table = h('div', { class: 'table' });
+  private newLine = h('div', { class: 'new-line' }, 'Nova fileira');
+  private mark = h('div', { class: 'mark', hidden: true });
   private status = h('p', { class: 'status', 'aria-live': 'polite' });
   private bar = h('div', { class: 'clock' }, h('i'));
   private rack = h('div', { class: 'rack' });
@@ -146,9 +156,10 @@ export class Board {
       this.result?.close();
       this.result = null;
       this.order ??= 'sets';
+      this.lines = old ? [] : this.savedLines();
     }
     if (this.order && !this.drag) this.organise();
-    this.render();
+    this.render(undefined, null, true);
     this.tick(room.left);
 
     const last = view.last;
@@ -166,7 +177,8 @@ export class Board {
   setDraft(serial: number, table: Table) {
     if (!this.view || serial !== this.view.serial || this.mine) return;
     this.draft = table;
-    this.render();
+    // Quem está arrumando a mesa vê a novidade quando soltar o conjunto.
+    if (!this.drag?.ghost || this.drag.ids.every((t) => this.work.hand.includes(t))) this.render();
   }
 
   private tick(left: number | null) {
@@ -216,28 +228,47 @@ export class Board {
       this.changed(from);
       return true;
     }
-    if (!this.mine) return this.refuse('Espere a sua vez para mexer na mesa.');
+    if ('new' in target && this.whole(ids)) {
+      // Só muda de lugar na minha tela: não é jogada, então vale até fora da vez.
+      this.picked = [];
+      sound.clack();
+      this.render(from, target.drop);
+      return true;
+    }
+    if (!this.mine) return this.refuse('Espere a sua vez para mexer nas combinações.');
     if (this.sent) return false;
     if (!this.opened && ids.some((t) => old.has(t))) {
       return this.refuse(this.view!.options.open ? `Primeiro abra o jogo com ${this.view!.options.open} pontos da sua mão.` : 'Primeiro abra o jogo com um conjunto só da sua mão.');
     }
-    const next = engine.place(table, ids, target);
+    const next = engine.place(table, ids, spotOf(target));
     if (inHand || JSON.stringify(next) !== JSON.stringify(table)) this.past.push(this.work);
     this.work = { table: next, hand: hand.filter((t) => !ids.includes(t)) };
     sound.clack();
-    this.changed(from);
+    this.changed(from, 'new' in target ? target.drop : this.beside(ids, target.set.at));
     return true;
   }
 
+  /** Se as pedras formam um conjunto inteiro da mesa. */
+  private whole(ids: Tile[]) {
+    return this.shown().some((s) => s.length === ids.length && s.every((t) => ids.includes(t)));
+  }
+
+  /** Logo depois do conjunto `i`, na fileira dele: é onde fica o que não combinou. */
+  private beside(ids: Tile[], i: number): Drop {
+    const line = this.rows.findIndex((r) => r.includes(i));
+    const next = this.rows[line]?.[this.rows[line].indexOf(i) + 1];
+    return { ids, line, before: next === undefined ? null : (this.shown()[next].find((t) => !ids.includes(t)) ?? null), fresh: false };
+  }
+
   /** As pedras encaixam ali e nada fica por terminar por causa delas? */
-  private fits(ids: Tile[], spot: Spot) {
-    const next = engine.place(this.work.table, ids, spot).filter((s) => s.some((t) => ids.includes(t)));
+  private fits(ids: Tile[], target: Exclude<Target, { hand: number }>) {
+    const next = engine.place(this.work.table, ids, spotOf(target)).filter((s) => s.some((t) => ids.includes(t)));
     return engine.values(next).every((v) => v !== null);
   }
 
   /** Conjunto que já estava na mesa, para quem ainda não abriu o jogo. */
   private locked(i: number) {
-    return !this.opened && this.view!.table.flat().includes(this.work.table[i][0]);
+    return !this.opened && this.view!.table.flat().includes(this.shown()[i][0]);
   }
 
   /** Dois toques na mão: a pedra vai sozinha para onde encaixa, ou baixa a combinação de que faz parte. */
@@ -255,14 +286,19 @@ export class Board {
     const sets = engine.sort(hand);
     const whole = engine.values(sets);
     const set = sets.find((s, i) => s.includes(id) && whole[i] !== null);
-    if (set) return void this.move(set, { new: { at: table.length } });
+    if (set) {
+      this.past.push(this.work);
+      this.work = { table: [...table, set], hand: hand.filter((t) => !set.includes(t)) };
+      sound.many(set.length);
+      return this.changed();
+    }
     this.refuse('Essa pedra ainda não encaixa em nada.');
     this.paint();
   }
 
-  private changed(from?: Map<Tile, DOMRect>) {
+  private changed(from?: Map<Tile, DOMRect>, drop?: Drop) {
     this.picked = [];
-    this.render(from);
+    this.render(from, drop);
     this.send({ t: 'draft', serial: this.view!.serial, table: this.work.table });
   }
 
@@ -329,14 +365,14 @@ export class Board {
     } else if (order === 'number') blocks = [sorted(hand, 'number')];
     else blocks = [[...hand].sort((a, b) => (this.grid.slots.get(a) ?? 999) - (this.grid.slots.get(b) ?? 999))];
     const apart = order === 'sets' || order === 'suit' ? 1 : 0;
-    this.grid = organise(blocks.filter((b) => b.length), apart, innerHeight < 480 ? 1 : 2, this.stoneSize, (w) => Math.floor((this.rackRoom() + gap()) / (w + gap())));
+    this.grid = organise(blocks.filter((b) => b.length), apart, innerHeight <= 480 ? 1 : 2, this.stoneSize, (w) => Math.floor((this.rackRoom() + gap()) / (w + gap())));
   }
 
   private rackRoom() {
     return (this.rack.clientWidth || 1000) - (innerWidth <= 720 ? 16 : 28);
   }
   private stoneSize = (rows: number, cols: number) =>
-    Math.min(58, Math.floor((this.rackRoom() + gap()) / cols) - gap(), Math.floor((innerHeight * (innerHeight < 480 ? 0.3 : 0.32)) / rows / RATIO) - 8);
+    Math.min(58, Math.floor((this.rackRoom() + gap()) / cols) - gap(), Math.floor((innerHeight * (innerHeight <= 480 ? 0.3 : 0.32)) / rows / RATIO) - 8);
 
   // ---- arrastar e tocar ----
 
@@ -353,7 +389,7 @@ export class Board {
     if (id !== null) ids = [id];
     else if (this.picked.length) return this.press(e);
     // Pela moldura, vai o conjunto inteiro.
-    else if (set && this.mine) ids = [...this.work.table[Number(set.dataset.index)]];
+    else if (set) ids = [...this.shown()[Number(set.dataset.index)]];
     else return;
     this.drag = { ids, id: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', ghost: null, dx: 0, dy: 0, base: this.grid.slots, target: null };
   };
@@ -378,15 +414,16 @@ export class Board {
     d.ghost.style.setProperty('--w', `${r.width}px`);
     document.body.append(d.ghost);
     this.fresh.delete(id);
+    this.table.classList.add('moving');
     this.paint();
     // Acende os conjuntos em que ela encaixa.
     if (this.mine && this.room.options.hints) this.setEls.forEach((el, i) => {
       if (this.locked(i) || d.ids.some((t) => this.work.table[i].includes(t))) return;
-      el.classList.toggle('can', this.canTake() && this.fits(d.ids, { set: { at: i, front: false } }));
+      el.classList.toggle('can', this.canTake(d.ids) && this.fits(d.ids, { set: { at: i, front: false } }));
     });
   }
-  private canTake() {
-    return this.opened || !this.drag!.ids.some((t) => this.view!.table.flat().includes(t));
+  private canTake(ids: Tile[]) {
+    return this.opened || !ids.some((t) => this.view!.table.flat().includes(t));
   }
 
   private moving = (e: PointerEvent) => {
@@ -430,6 +467,7 @@ export class Board {
     this.grid.slots = d.base;
     this.aim(null, []);
     this.setEls.forEach((el) => el.classList.remove('can'));
+    this.table.classList.remove('moving');
     return from;
   }
 
@@ -457,8 +495,8 @@ export class Board {
     }
     const double = this.tap?.id === id && Date.now() - this.tap.at < 350;
     this.tap = double ? null : { id, at: Date.now() };
-    const { hand, table } = this.work;
-    const set = table.find((s) => s.includes(id));
+    const { hand } = this.work;
+    const set = this.shown().find((s) => s.includes(id));
     this.fresh.delete(id);
     if (double) {
       if (!set) return this.autoPlace(id);
@@ -487,33 +525,70 @@ export class Board {
       return { hand: clamp((y - first.top) / pitch, this.grid.rows) * this.grid.cols + clamp((x - first.left) / w, this.grid.cols) };
     }
     if (y < mesa.top - 20 || x < mesa.left || x > mesa.right) return null;
-    const boxes = this.setEls.map((el) => el.getBoundingClientRect());
+    const table = this.shown();
+    const fresh = (line: number): Target => ({ new: { at: table.length }, drop: { ids, line, before: null, fresh: true } });
+    const lines = this.lineEls.map((el) => el.getBoundingClientRect());
+    if (!lines.length) return fresh(0);
+    // Entre duas fileiras, ou antes e depois de todas, abre-se uma nova.
+    const whole = this.whole(ids);
+    const band = whole ? 13 : 5;
+    if (y < lines[0].top + (whole ? 6 : -5)) return fresh(0);
+    if (y > lines.at(-1)!.bottom + 1 || (whole && y > this.newLine.getBoundingClientRect().top)) return fresh(lines.length);
+    for (let i = 1; i < lines.length; i++) if (Math.abs(y - (lines[i - 1].bottom + lines[i].top) / 2) <= band) return fresh(i);
+
+    const line = Math.max(0, lines.findIndex((r) => y <= r.bottom));
+    const row = this.rows[line];
+    const boxes = row.map((i) => this.setEls[i].getBoundingClientRect());
+    const into = (k: number): Target => ({ new: { at: table.length }, drop: { ids, line, before: row.slice(k).map((i) => table[i][0]).find((t) => !ids.includes(t)) ?? null, fresh: false } });
     let near = -1;
     let best = MAGNET;
-    boxes.forEach((r, i) => {
+    boxes.forEach((r, k) => {
       const far = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
-      if (far < best) [near, best] = [i, far];
+      if (far < best) [near, best] = [k, far];
     });
-    const table = this.work.table;
-    if (near >= 0 && table[near] && !(ids.length === table[near].length && ids.every((t) => table[near].includes(t)))) {
-      // Antes de abrir não se mexe no que está na mesa: a pedra fica ao lado.
-      if (this.mine && this.locked(near)) return { new: { at: near + 1 } };
-      return { set: { at: near, front: x < boxes[near].left + boxes[near].width / 2 } };
+    if (near >= 0) {
+      const at = row[near];
+      const front = x < boxes[near].left + boxes[near].width / 2;
+      const spot = { set: { at, front } };
+      // Uma combinação sobre outra: junta se der; senão, só troca de lugar. Antes de abrir, a pedra fica ao lado.
+      const swap = whole && (table[at].every((t) => ids.includes(t)) || !this.mine || this.locked(at) || !this.canTake(ids) || !this.fits(ids, spot));
+      return swap || (this.mine && this.locked(at)) ? into(front ? near : near + 1) : spot;
     }
     const next = boxes.findIndex((r) => r.top > y || (r.bottom >= y && r.left + r.width / 2 > x));
-    return { new: { at: next < 0 ? boxes.length : next } };
+    return into(next < 0 ? boxes.length : next);
   }
 
   private aim(t: Target | null, ids: Tile[]) {
-    const spot = t && !('hand' in t) && this.mine && (this.opened || this.canTake()) ? t : null;
-    const good = spot !== null && this.fits(ids, spot);
-    this.table.classList.toggle('aim', !!spot && 'new' in spot);
+    const spot = t && !('hand' in t) && ((this.mine && this.canTake(ids)) || ('new' in t && this.whole(ids))) ? t : null;
+    const good = spot !== null && 'set' in spot && this.fits(ids, spot);
     this.setEls.forEach((el, i) => {
       const hit = !!spot && 'set' in spot && spot.set.at === i;
       el.classList.toggle('aim', hit);
       el.classList.toggle('good', hit && good);
     });
     this.rack.classList.toggle('aim', !!t && 'hand' in t);
+    this.point(spot && 'new' in spot ? spot.drop : null);
+  }
+
+  /** O traço que mostra onde a combinação vai entrar. */
+  private point(drop: Drop | null) {
+    const end = !!drop?.fresh && drop.line === this.lineEls.length;
+    this.newLine.classList.toggle('aim', end);
+    this.mark.hidden = !drop || end;
+    if (!drop || end) return;
+    const mesa = this.table.getBoundingClientRect();
+    const put = (left: number, top: number, width: number, height: number) =>
+      Object.assign(this.mark.style, { left: `${left - mesa.left}px`, top: `${top - mesa.top + this.table.scrollTop}px`, width: `${width}px`, height: `${height}px` });
+    const line = this.lineEls[drop.line].getBoundingClientRect();
+    if (drop.fresh) {
+      const above = this.lineEls[drop.line - 1]?.getBoundingClientRect().bottom ?? line.top - 8;
+      return void put(line.left, (above + line.top) / 2 - 2, line.width, 4);
+    }
+    const row = this.rows[drop.line];
+    const table = this.shown();
+    const i = row.find((n) => drop.before !== null && table[n].includes(drop.before));
+    const r = this.setEls[i ?? row.at(-1)!].getBoundingClientRect();
+    put(i === undefined ? r.right + 3 : r.left - 7, r.top, 4, r.height);
   }
 
   // ---- desenhar ----
@@ -529,22 +604,58 @@ export class Board {
   }
 
   /** Remonta mesa e mão e anima cada pedra de onde estava, ou de `from`, para onde foi. */
-  private render(from?: Map<Tile, DOMRect>) {
+  private render(from?: Map<Tile, DOMRect>, drop: Drop | null = null, tidy = false) {
     const before = this.positions();
     from?.forEach((r, t) => before.set(t, r));
-    this.setEls = this.shown().map((set, i) => {
-      const el = h('div', { class: 'set' }, ...set.map((t) => this.tile(t)));
-      el.dataset.index = String(i);
-      return el;
-    });
-    this.table.replaceChildren(this.light, ...this.setEls);
+    // A mão primeiro: é ela que diz quanto sobra para a mesa.
     const slots = settle(this.grid, this.work.hand);
     if (slots) this.grid.slots = slots;
     else this.organise();
     this.paint();
-    this.fit();
     this.putShelves();
+    const table = this.shown();
+    this.rows = arrangeLines(table, this.lines, drop, (rows, set) => this.chooseLine(rows, set));
+    if (tidy) this.rows = this.unfold(compact(this.rows, (rows) => this.largest(rows.map((row) => row.map((i) => table[i].length))), 36));
+    this.lines = this.rows.map((row) => row.flatMap((i) => table[i]));
+    this.saveLines();
+    this.setEls = table.map((set, i) => {
+      const el = h('div', { class: 'set' }, ...set.map((t) => this.tile(t)));
+      el.dataset.index = String(i);
+      return el;
+    });
+    this.lineEls = this.rows.map((row) => h('div', { class: 'line' }, ...row.map((i) => this.setEls[i])));
+    this.mark.hidden = true;
+    this.table.replaceChildren(this.light, ...this.lineEls, this.newLine, this.mark);
+    this.paint();
+    this.fit();
     this.glide(before, true);
+  }
+
+  /** A fileira de um conjunto que chegou: a primeira com folga; senão uma nova, se não encolher as pedras. */
+  private chooseLine(rows: number[][], set: number) {
+    const table = this.shown();
+    const lengths = rows.map((row) => row.map((i) => table[i].length));
+    const n = table[set].length;
+    const W = this.table.clientWidth || 1000;
+    const options = [...lengths, []].map((line, r) => {
+      const next = r < lengths.length ? lengths.map((l, i) => (i === r ? [...l, n] : l)) : [...lengths, [n]];
+      const w = this.largest(next);
+      const width = [...line, n].reduce((sum, len) => sum + len * (w + 2) + 20, 0);
+      const rank = r === lengths.length ? 1 : width <= W * 0.6 ? 0 : 1 + width / W;
+      return { r, w, rank };
+    });
+    return options.sort((a, b) => b.w - a.w || a.rank - b.rank || a.r - b.r)[0].r;
+  }
+
+  private linesKey() {
+    return `${this.room.code}/${this.view!.round}`;
+  }
+  private saveLines() {
+    sessionStorage.setItem('fileiras', JSON.stringify({ key: this.linesKey(), lines: this.lines }));
+  }
+  private savedLines(): Lines {
+    const saved = JSON.parse(sessionStorage.getItem('fileiras') ?? 'null') as { key: string; lines: Lines } | null;
+    return saved?.key === this.linesKey() ? saved.lines : [];
   }
 
   private positions() {
@@ -653,7 +764,7 @@ export class Board {
     const points = table.reduce((sum, s, i) => sum + (base.has(s[0]) ? 0 : (values[i] ?? 0)), 0);
     const broken = values.some((x) => x === null);
     const sets = this.setEls;
-    this.table.classList.toggle('mine', this.mine);
+    this.table.classList.toggle('moving', this.picked.length > 0 || !!this.drag?.ghost);
     for (let i = 0; i < sets.length && i < table.length; i++) {
       sets[i].classList.toggle('broken', values[i] === null);
       sets[i].classList.toggle('locked', this.mine && !this.opened && base.has(table[i][0]));
@@ -699,32 +810,64 @@ export class Board {
       this.tableSize = 56;
       if (this.order || this.stoneSize(this.grid.rows, this.grid.cols) < 34) this.organise();
       this.putShelves();
+      // Girou o celular ou mudou a janela: as fileiras de antes podem não servir.
+      if (this.setEls.length) return this.render(undefined, null, true);
     }
-    const W = this.table.clientWidth - 24;
-    const H = this.table.clientHeight - 24;
-    if (W <= 0) return;
-    const lengths = this.shown().map((s) => s.length);
-    if (this.mine) lengths.push(3);
+    if (this.table.clientWidth <= 0) return;
     // Durante a jogada a pedra só diminui: crescer e encolher a cada movimento atrapalha a mira.
-    let w = this.tableSize;
-    let fits = false;
-    for (; w >= 22; w--) {
-      let rows = 1;
-      let x = 0;
-      for (const len of lengths) {
-        const size = len * (w + 2) + 22;
-        if (x && x + size > W + 10) {
-          rows++;
-          x = 0;
-        }
-        x += size;
+    const table = this.shown();
+    const w = this.largest(this.rows.map((row) => row.map((i) => table[i].length)), this.tableSize);
+    this.tableSize = Math.max(w, MIN);
+    this.table.classList.toggle('full', w < MIN);
+    this.table.style.setProperty('--w', `${this.tableSize}px`);
+  }
+
+  /** As medidas das molduras em style.css: tela normal, celular em pé e celular deitado. */
+  private frames() {
+    const low = innerHeight <= 480;
+    const small = low || innerWidth <= 720;
+    const [edge, frame, pad, space, between, spare] = small ? [20, 19, 10, 6, 5, low ? 16 : 47] : [32, 29, 14, 8, 8, 62];
+    return { W: (this.table.clientWidth || 1000) - edge, H: (this.table.clientHeight || 400) - spare, frame, pad, space, between };
+  }
+
+  /** Divide a fileira onde ela dobraria com pedras de largura `w`. */
+  private fold(line: number[], w: number): number[][] {
+    const { W, pad, space } = this.frames();
+    const out: number[][] = [];
+    let x = 0;
+    line.forEach((n) => {
+      const size = n * (w + 2) - 2 + pad;
+      if (!out.length || x + space + size > W) {
+        out.push([n]);
+        x = size;
+      } else {
+        out.at(-1)!.push(n);
+        x += space + size;
       }
-      if ((fits = Math.max(...lengths) * (w + 2) + 12 <= W && rows * (Math.ceil(w * RATIO) + 33) - 10 <= H)) break;
+    });
+    return out;
+  }
+
+  /** Cada dobra vira uma fileira de verdade, para dar para soltar entre elas. */
+  private unfold(rows: number[][]) {
+    const table = this.shown();
+    const lengths = (row: number[]) => row.map((i) => table[i].length);
+    const w = this.largest(rows.map(lengths));
+    return rows.flatMap((row) => {
+      let k = 0;
+      return this.fold(lengths(row), w).map((part) => row.slice(k, (k += part.length)));
+    });
+  }
+
+  /** A maior pedra com que estas fileiras cabem na mesa. Fileira comprida demais dobra em vez de encolher tudo. */
+  private largest(lines: number[][], top = 56) {
+    const { W, H, frame, pad, between } = this.frames();
+    const longest = Math.max(0, ...lines.flat());
+    for (let w = top; w >= MIN; w--) {
+      const tall = lines.reduce((sum, line) => sum + this.fold(line, w).length * (Math.ceil(w * RATIO) + frame) + between, 0);
+      if (longest * (w + 2) - 2 + pad <= W && tall <= H + between) return w;
     }
-    w = Math.max(w, 22);
-    this.tableSize = w;
-    this.table.classList.toggle('full', !fits);
-    this.table.style.setProperty('--w', `${w}px`);
+    return MIN - 1;
   }
 
   // ---- fim da rodada ----
@@ -764,6 +907,8 @@ export class Board {
     });
   }
 }
+
+const spotOf = (t: Exclude<Target, { hand: number }>): Spot => ('set' in t ? { set: t.set } : { new: t.new });
 
 function sorted(tiles: Tile[], by: 'suit' | 'number') {
   const key = (t: Tile) => (isJoker(t) ? 999 + t : by === 'suit' ? suitOf(t) * 20 + numberOf(t) : numberOf(t) * 5 + suitOf(t));
