@@ -92,7 +92,7 @@ export class Board {
       ]);
     };
     this.el = h('main', { class: 'game' },
-      h('header', {}, this.title, this.pool, h('nav', {}, h('button', { class: 'link', onclick: showRules }, 'Regras'), mute, h('button', { class: 'link', onclick: exit }, 'Sair'))),
+      h('header', {}, this.title, this.pool, h('nav', {}, h('button', { class: 'link', onclick: () => showRules(this.room.options) }, 'Regras'), mute, h('button', { class: 'link', onclick: exit }, 'Sair'))),
       this.rivals,
       this.table,
       h('section', { class: 'dock' },

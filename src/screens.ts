@@ -63,7 +63,7 @@ export function home(code: string, go: { create(): void; join(code: string): voi
       ...(code ? [joinRow, create] : [create, joinRow]),
       h('hr'),
       training,
-      h('footer', {}, h('button', { class: 'link', onclick: showRules }, 'Como jogar'), h('span', {}, `versão ${__VERSION__}`)),
+      h('footer', {}, h('button', { class: 'link', onclick: () => showRules() }, 'Como jogar'), h('span', {}, `versão ${__VERSION__}`)),
     ));
 }
 
@@ -103,6 +103,6 @@ export function lobby(room: Snapshot, send: (m: ClientMsg) => void, leave: () =>
       host
         ? h('button', { class: 'primary wide', disabled: room.seats.length < 2, onclick: () => send({ t: 'start' }) }, room.seats.length < 2 ? 'Esperando mais alguém' : 'Começar a partida')
         : h('p', { class: 'waiting' }, `${room.seats[0].name} vai começar a partida.`),
-      h('footer', {}, h('button', { class: 'link', onclick: showRules }, 'Como jogar'), h('button', { class: 'link', onclick: leave }, 'Sair da sala')),
+      h('footer', {}, h('button', { class: 'link', onclick: () => showRules(room.options) }, 'Como jogar'), h('button', { class: 'link', onclick: leave }, 'Sair da sala')),
       )));
 }
