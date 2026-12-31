@@ -38,6 +38,8 @@ export const sound = {
   },
   many: (n: number) => { for (let i = 0; i < Math.min(n, 6); i++) sound.clack(i * 0.07); },
   turn: () => { tone(587, 0, 0.3, 0.09); tone(880, 0.12, 0.45, 0.09); },
+  /** Uma combinação se completou. */
+  good: () => { tone(784, 0.05, 0.22, 0.05); tone(1175, 0.12, 0.32, 0.05); },
   wrong: () => tone(165, 0, 0.18, 0.1, 'triangle'),
   hurry: () => tone(988, 0, 0.08, 0.05),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.5, 0.09)),

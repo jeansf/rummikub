@@ -141,7 +141,7 @@ try {
   assert.equal((await ids(bia, '.rack')).length, 14);
   ok('próxima rodada');
 
-  await bia.click('nav >> text=Sair');
+  await bia.click('nav button[title="Sair"]');
   await bia.click('dialog >> text="Sair"');
   await bia.waitForSelector('.home');
   await ana.waitForFunction(() => !document.querySelector('.offline'));

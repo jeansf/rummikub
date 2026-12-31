@@ -19,11 +19,12 @@ export type ClientMsg =
   | { t: 'options'; options: Options }
   | { t: 'bot'; level: number }
   | { t: 'kick'; seat: number }
+  | { t: 'face'; face: number }
   | { t: 'start' }
   | { t: 'next' }
   | { t: 'lobby' }
   | { t: 'leave' };
-export interface SeatInfo { name: string; bot: boolean; host: boolean; online: boolean }
+export interface SeatInfo { name: string; face: number; bot: boolean; host: boolean; online: boolean }
 export interface Snapshot {
   t: 'room';
   code: string;
@@ -36,11 +37,13 @@ export interface Snapshot {
 }
 export type ServerMsg = Snapshot | { t: 'draft'; serial: number; table: Table } | { t: 'error'; text: string } | { t: 'out'; text: string };
 
-interface Seat { key: string; name: string; bot: number | null }
+interface Seat { key: string; name: string; face?: number; bot: number | null }
 export interface Save { code: string; seats: Seat[]; options: Options; game: Game | null }
 export interface Client { key: string; send(m: ServerMsg): void }
 
 export const MAX_SEATS = 4;
+/** Quantos bichos há para escolher; ver `faces.ts`. */
+const FACES = 8;
 const BOTS = ['Lina', 'Athos', 'Burle', 'Tomie'];
 /** Tempo para quem caiu voltar antes de o computador jogar por ele. */
 const GRACE = 25_000;
@@ -84,12 +87,13 @@ export class Room {
   // ---- entrar e sair ----
 
   /** Devolve o motivo, se não der para entrar. */
-  join(client: Client, name: string): string | null {
+  join(client: Client, name: string, face?: unknown): string | null {
     let seat = this.seats.find((s) => s.key === client.key);
     if (!seat) {
       if (this.game) return 'A partida já começou. Peça para chamarem você na próxima.';
       if (this.seats.length >= MAX_SEATS) return 'A sala está cheia.';
       seat = { key: client.key, name: '', bot: null };
+      seat.face = this.freeFace(face);
       this.seats.push(seat);
     }
     const wanted = cleanName(name);
@@ -105,6 +109,14 @@ export class Room {
     if (this.draft && this.game) client.send({ t: 'draft', serial: this.game.serial, table: this.draft });
     this.schedule();
     return null;
+  }
+
+  /** O bicho pedido ou, se alguém já é ele, o próximo livre. Sem pedido, sorteia. */
+  private freeFace(wanted: unknown, except?: Seat) {
+    const first = Number.isInteger(wanted) && (wanted as number) >= 0 ? (wanted as number) % FACES : Math.floor(Math.random() * FACES);
+    let face = first;
+    while (this.seats.some((s) => s !== except && s.face === face)) face = (face + 1) % FACES;
+    return face;
   }
 
   drop(client: Client) {
@@ -166,6 +178,10 @@ export class Room {
         return;
       case 'leave':
         return this.leave(client);
+      case 'face':
+        if (g) return;
+        this.seats[me].face = this.freeFace(msg.face, this.seats[me]);
+        return this.changed();
     }
     if (!host) return;
     switch (msg.t) {
@@ -179,7 +195,7 @@ export class Room {
       case 'bot': {
         if (g || this.seats.length >= MAX_SEATS || ![0, 1, 2].includes(msg.level)) return;
         const name = BOTS.find((b) => !this.seats.some((s) => s.name === b)) ?? 'Robô';
-        this.seats.push({ key: crypto.randomUUID(), name, bot: msg.level });
+        this.seats.push({ key: crypto.randomUUID(), name, face: this.freeFace(null), bot: msg.level });
         break;
       }
       case 'kick': {
@@ -262,7 +278,7 @@ export class Room {
 
   private changed() {
     if (this.closed) return;
-    const seats = this.seats.map((s, i) => ({ name: s.name, bot: s.bot !== null, host: i === 0, online: s.bot !== null || this.clients.has(s.key) }));
+    const seats = this.seats.map((s, i) => ({ name: s.name, face: s.face ?? i, bot: s.bot !== null, host: i === 0, online: s.bot !== null || this.clients.has(s.key) }));
     const left = this.deadline === null ? null : Math.max(0, this.deadline - Date.now());
     this.seats.forEach((s, me) => {
       const view = this.game ? engine.view(this.game, me) : null;

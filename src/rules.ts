@@ -73,7 +73,8 @@ const moves = (rules?: Rules) => [
   part('Pedras', pairs(
     ['Arrastar', 'Leva a pedra para uma combinação, para um espaço vazio da mesa ou para outra casa da mão.'],
     ['Tocar e tocar', 'Escolha uma ou mais pedras e depois toque no destino.'],
-    ['Dois toques na mão', 'A pedra vai para onde encaixa, ou baixa a combinação pronta de que faz parte.'])),
+    ['Dois toques na mão', 'A pedra vai para onde encaixa, ou baixa a combinação pronta de que faz parte.'],
+    ['Tocar no monte', 'Compra uma pedra e passa a vez, como o botão.'])),
   part('Combinações da mesa', pairs(
     ['Puxar pela alça', 'O risquinho embaixo leva a combinação inteira: para outra fileira, para o meio de duas ou para “Nova fileira”.'],
     ['Dois toques na mesa', 'Escolhe a combinação inteira.'],

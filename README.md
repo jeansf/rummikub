@@ -19,6 +19,7 @@ npm run engine   # recompila o motor (alvo wasm32-unknown-unknown)
 npm test         # testes do motor, das fileiras da mesa e das prateleiras da mão
 npm run e2e      # duas pessoas jogando uma rodada inteira, em navegadores separados
 npm run e2e:movimentos   # arrastar, encaixar, dividir e arrumar a mão, em três tamanhos de tela
+npm run e2e:telas        # partidas contra o computador em cinco tamanhos de tela; SHOTS=pasta guarda fotos
 ```
 
 No `e2e`, `CHROME=caminho` escolhe o navegador, `REAL=1` usa o serviço público do PeerJS e `SITE=endereço` testa uma página publicada.
@@ -37,6 +38,8 @@ No `e2e`, `CHROME=caminho` escolhe o navegador, `REAL=1` usa o serviço público
 | Mão em até três prateleiras | `src/rack.ts` |
 | Fileiras da mesa, na tela de cada um | `src/lines.ts` |
 | Mesa: arrastar, tocar, animar | `src/board.ts` |
+| Bichos dos jogadores: desenho e humor | `src/faces.ts` |
+| Fichas, relógio, falas, faixa e folhas da vitória | `src/players.ts` |
 
 O navegador de quem cria a sala é o árbitro: guarda a partida, confere cada jogada e manda a cada pessoa só as pedras dela.
 

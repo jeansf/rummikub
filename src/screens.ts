@@ -1,4 +1,5 @@
 import { h, toast } from './dom.ts';
+import { FACES, myFace, portrait } from './faces.ts';
 import { showRules } from './rules.ts';
 import type { ClientMsg, Options, Snapshot } from './room.ts';
 import { MAX_SEATS } from './room.ts';
@@ -36,6 +37,16 @@ export function home(code: string, go: { create(): void; join(code: string): voi
     }
     go.join(c);
   });
+  const faces = h('div', { class: 'faces', role: 'group', 'aria-label': 'Seu bicho' });
+  const drawFaces = () => faces.replaceChildren(...FACES.map((f, i) => {
+    const on = i === myFace();
+    return h('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), 'aria-label': f.name, title: f.name, onclick: () => {
+      localStorage.setItem('bicho', String(i));
+      drawFaces();
+      (faces.children[i] as HTMLElement).focus();
+    } }, portrait(i, 0, on ? 'happy' : 'calm'));
+  }));
+  drawFaces();
   let level = Number(localStorage.getItem('nivel') ?? 1);
   let rivals = Number(localStorage.getItem('rivais') ?? 2);
   const training = h('div', { class: 'training' });
@@ -59,7 +70,7 @@ export function home(code: string, go: { create(): void; join(code: string): voi
     h('section', { class: 'card' },
       logo(),
       h('p', { class: 'lead' }, code ? `Você foi chamado para a sala ${code}.` : 'Junte sequências e trincas, remonte a mesa e fique sem pedras antes dos outros.'),
-      h('label', { for: 'nome' }, 'Seu nome'), name,
+      h('label', { for: 'nome' }, 'Seu nome e seu bicho'), name, faces,
       ...(code ? [joinRow, create] : [create, joinRow]),
       h('hr'),
       training,
@@ -79,10 +90,17 @@ export function lobby(room: Snapshot, send: (m: ClientMsg) => void, leave: () =>
   };
   const seats = Array.from({ length: MAX_SEATS }, (_, i) => {
     const s = room.seats[i];
-    if (!s) return h('li', { class: 'seat empty' }, h('i', { class: 'avatar' }), h('span', {}, 'Lugar livre'));
+    if (!s) return h('li', { class: 'seat empty' }, h('i', { class: 'vacant' }, '?'), h('span', {}, 'Lugar livre'));
     return h('li', { class: `seat p${i}${s.online ? '' : ' offline'}` },
-      h('i', { class: 'avatar' }, s.name[0].toUpperCase()),
+      portrait(s.face, i, s.online ? 'calm' : 'sad'),
       h('span', {}, s.name, h('small', {}, s.bot ? 'computador' : i === room.me ? 'você' : s.host ? 'criou a sala' : s.online ? 'na sala' : 'sem ligação')),
+      i === room.me && h('button', { class: 'link', onclick: () => {
+        // Pula os que já têm dono.
+        let face = s.face;
+        do face = (face + 1) % FACES.length; while (room.seats.some((o) => o !== s && o.face === face));
+        localStorage.setItem('bicho', String(face));
+        send({ t: 'face', face });
+      } }, 'Trocar bicho'),
       host && i > 0 && h('button', { class: 'link', 'aria-label': `Retirar ${s.name}`, onclick: () => send({ t: 'kick', seat: i }) }, 'Retirar'));
   });
   const set = <K extends keyof Options>(k: K) => (host ? (v: Options[K]) => send({ t: 'options', options: { ...room.options, [k]: v } }) : null);
@@ -93,7 +111,7 @@ export function lobby(room: Snapshot, send: (m: ClientMsg) => void, leave: () =>
       h('p', { class: 'lead' }, 'Código da sala'),
       h('h1', { class: 'logo', 'aria-label': room.code }, ...[...room.code].map((l, i) => letterTile(l, i))),
       h('button', { class: 'wide', onclick: invite }, 'Convidar pelo link'),
-      h('ul', { class: 'seats' }, ...seats),),
+      h('ul', { class: 'seats' }, ...seats)),
       h('div', { class: 'side' },
       host && room.seats.length < MAX_SEATS && h('div', { class: 'choice' }, h('span', {}, 'Pôr computador'),
         h('div', { class: 'segments' }, ...LEVELS.map((l, level) => h('button', { onclick: () => send({ t: 'bot', level }) }, l)))),

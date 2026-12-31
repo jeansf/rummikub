@@ -1,4 +1,5 @@
 import { Peer, type DataConnection } from 'peerjs';
+import { myFace } from './faces.ts';
 import { cleanName, Room, type Client, type ClientMsg, type Save, type ServerMsg } from './room.ts';
 
 /**
@@ -14,7 +15,7 @@ const DEAD = 12_000;
 const DIAL = 9000;
 const MAX_LINKS = 12;
 
-type Up = ClientMsg | { t: 'hello'; key: string; name: string } | { t: 'ping' };
+type Up = ClientMsg | { t: 'hello'; key: string; name: string; face?: number } | { t: 'ping' };
 type Down = ServerMsg | { t: 'ping' };
 
 export interface Session {
@@ -106,7 +107,7 @@ export class Solo implements Session {
   constructor(name: string, levels: number[], hooks: Hooks, saved?: Save | null) {
     this.room = new Room('', keep, saved);
     this.me = localClient(identity(''), hooks);
-    this.room.join(this.me, name);
+    this.room.join(this.me, name, myFace());
     if (saved) return;
     this.send({ t: 'options', options: { open: 30, clock: 0, hints: true } });
     for (const level of levels) this.send({ t: 'bot', level });
@@ -168,7 +169,7 @@ export class Host implements Session {
   private begin(code: string, saved: Save | null) {
     this.room = new Room(code, keep, saved);
     this.me = localClient(identity(code), this.hooks);
-    this.room.join(this.me, this.name);
+    this.room.join(this.me, this.name, myFace());
     this.hooks.status(null);
     this.beat = setInterval(() => {
       remember(code);
@@ -194,7 +195,7 @@ export class Host implements Session {
       if (m.t !== 'hello') return void (client && this.room.handle(client, m));
       if (client || typeof m.key !== 'string' || m.key.length > 64 || m.key === this.me!.key) return;
       const guest: Client = { key: m.key, send: (x) => link.send(x) };
-      const refused = this.room.join(guest, cleanName(m.name));
+      const refused = this.room.join(guest, cleanName(m.name), m.face);
       if (refused) link.send({ t: 'out', text: refused });
       else client = guest;
     };
@@ -286,7 +287,7 @@ export class Guest implements Session {
       }
       this.hooks.message(m);
     };
-    link.send({ t: 'hello', key: identity(this.code), name: this.name });
+    link.send({ t: 'hello', key: identity(this.code), name: this.name, face: myFace() });
   }
 
   private retry() {

@@ -1,11 +1,14 @@
 import { dialog, h, toast } from './dom.ts';
 import { engine, isJoker, numberOf, suitOf, type Spot, type Table, type Tile, type View } from './engine.ts';
+import { portrait, type Mood } from './faces.ts';
+import { icon } from './icons.ts';
 import { arrange as arrangeLines, compact, type Drop, type Lines } from './lines.ts';
+import { banner, leaves, Plaque, remark } from './players.ts';
 import { insert, organise, settle, type Grid, type Slots } from './rack.ts';
 import type { ClientMsg, Snapshot } from './room.ts';
 import { showRules } from './rules.ts';
 import { isMuted, sound, toggleMute } from './sound.ts';
-import { tileButton, tilePicture } from './tile.ts';
+import { letterTile, tileButton, tilePicture } from './tile.ts';
 
 type Work = { table: Table; hand: Tile[] };
 /** Num espaço vazio, `drop` diz em que fileira. */
@@ -60,31 +63,46 @@ export class Board {
   private tap: { id: Tile; at: number } | null = null;
   private sent = false;
   private tiles = new Map<Tile, HTMLButtonElement>();
-  private clock: Animation | null = null;
   private hurry: ReturnType<typeof setTimeout> | undefined;
   private result: HTMLDialogElement | null = null;
   private resultTimer: ReturnType<typeof setTimeout> | undefined;
   private resize: ResizeObserver;
 
-  private title = h('div', { class: 'title' });
-  private pool = h('div', { class: 'pool' });
+  /** Os combinados de pé na mesa, para festejar só os novos. */
+  private done = new Set<string>();
+  private plaques = new Map<number, Plaque>();
+
+  private place = h('span');
+  private pile = h('span', { class: 'pile' });
+  private left = h('b');
+  private pool = h('button', { class: 'pool', type: 'button', onclick: () => this.draw() }, this.pile, h('span', {}, this.left, ' no monte'));
   private rivals = h('ol', { class: 'rivals' });
+  private me = h('div', { class: 'me' });
   private light = h('div', { class: 'light' });
   private table = h('div', { class: 'table' });
   private newLine = h('div', { class: 'new-line' }, 'Nova fileira');
   private mark = h('div', { class: 'mark', hidden: true });
   private status = h('p', { class: 'status', 'aria-live': 'polite' });
-  private bar = h('div', { class: 'clock' }, h('i'));
   private rack = h('div', { class: 'rack' });
   private sorts = h('div', { class: 'sorts' });
   private main = h('button', { class: 'primary main', onclick: () => this.commit() });
-  private undo = h('button', { onclick: () => this.back(false) }, 'Desfazer');
-  private reset = h('button', { onclick: () => this.back(true) }, 'Recomeçar');
-  private hint = h('button', { onclick: () => this.suggest() }, 'Dica');
+  private undo = h('button', { onclick: () => this.back(false) }, icon('undo'), 'Desfazer');
+  private reset = h('button', { onclick: () => this.back(true) }, icon('restart'), 'Recomeçar');
+  private hint = h('button', { onclick: () => this.suggest() }, icon('lamp'), 'Dica');
 
   constructor(send: (m: ClientMsg) => void, leave: () => void) {
     this.send = send;
-    const mute = h('button', { class: 'link', onclick: () => (mute.textContent = toggleMute() ? 'Som desligado' : 'Som ligado') }, isMuted() ? 'Som desligado' : 'Som ligado');
+    const navButton = (pic: Parameters<typeof icon>[0], text: string, onclick: () => void) => h('button', { class: 'link', title: text, 'aria-label': text, onclick }, icon(pic), h('span', {}, text));
+    const mute = navButton('sound', 'Som', () => {
+      toggleMute();
+      drawMute();
+    });
+    const drawMute = () => {
+      mute.firstElementChild!.replaceWith(icon(isMuted() ? 'mute' : 'sound'));
+      mute.title = isMuted() ? 'Ligar o som' : 'Desligar o som';
+      mute.setAttribute('aria-label', mute.title);
+    };
+    drawMute();
     const exit = () => {
       const box = dialog('Sair da partida?', h('p', {}, this.room.me === 0 && this.room.code ? 'Você criou a sala: se sair, a partida acaba para todos.' : this.room.code ? 'O computador continua com as suas pedras.' : 'A partida contra o computador será perdida.'), [
         h('button', { onclick: () => box.close() }, 'Continuar jogando'),
@@ -92,12 +110,13 @@ export class Board {
       ]);
     };
     this.el = h('main', { class: 'game' },
-      h('header', {}, this.title, this.pool, h('nav', {}, h('button', { class: 'link', onclick: () => showRules(this.room.options) }, 'Regras'), mute, h('button', { class: 'link', onclick: exit }, 'Sair'))),
-      this.rivals,
+      h('header', {},
+        h('div', { class: 'title' }, h('strong', { 'aria-label': 'Cobogó' }, ...[...'COBOGÓ'].map((l, i) => letterTile(l, [3, 0, 2, 1, 3, 0][i]))), this.place),
+        h('nav', {}, navButton('book', 'Regras', () => showRules(this.room.options)), mute, navButton('door', 'Sair', exit))),
+      h('div', { class: 'stage' }, this.rivals, this.pool),
       this.table,
       h('section', { class: 'dock' },
-        this.bar,
-        h('div', { class: 'tools' }, this.status, this.hint, this.undo, this.reset, this.main),
+        h('div', { class: 'tools' }, this.me, this.status, this.hint, this.undo, this.reset, this.main),
         this.rack,
         this.sorts));
     this.el.addEventListener('pointerdown', this.down);
@@ -119,6 +138,7 @@ export class Board {
     clearTimeout(this.hurry);
     clearTimeout(this.resultTimer);
     this.result?.close();
+    this.plaques.forEach((p) => p.destroy());
   }
 
   private get mine() {
@@ -151,6 +171,7 @@ export class Board {
     const had = new Set([...this.work.hand, ...(old?.hand ?? [])]);
     this.fresh = new Set(newRound ? [] : view.hand.filter((t) => !had.has(t)));
     this.work = { table: view.table.map((s) => [...s]), hand: [...view.hand] };
+    this.done = this.complete();
     this.tableSize = 56;
     if (newRound) {
       this.result?.close();
@@ -167,10 +188,16 @@ export class Board {
       if (last.kind === 'play') sound.many(last.tiles.length);
       if (last.kind === 'draw') {
         sound.clack();
-        if (last.player !== view.you) this.fly(this.pool, this.rivals.querySelector(`[data-seat="${last.player}"]`));
+        if (last.player !== view.you) this.fly(this.pile, this.plaques.get(last.player)?.el ?? null);
+      }
+      if (last.player !== view.you) {
+        const p = view.players[last.player];
+        this.plaques.get(last.player)?.say(remark(last, p.opened && !old!.players[last.player].opened, p.count, view.serial));
       }
     }
     if (this.mine) sound.turn();
+    if (old && newRound) banner(this.el, `Rodada ${view.round}`);
+    else if (this.mine) banner(this.el, 'Sua vez!');
     if (view.over) this.resultTimer = setTimeout(() => this.finish(), old && !newRound ? 1300 : 0);
   }
 
@@ -182,12 +209,10 @@ export class Board {
   }
 
   private tick(left: number | null) {
-    this.clock?.cancel();
     clearTimeout(this.hurry);
-    this.bar.hidden = left === null;
+    const v = this.view!;
+    this.plaques.forEach((p, i) => p.tick(i === v.turn && !v.over ? left : null, this.room.options.clock * 1000));
     if (left === null) return;
-    const total = this.room.options.clock * 1000;
-    this.clock = this.bar.firstElementChild!.animate([{ transform: `scaleX(${left / total})` }, { transform: 'scaleX(0)' }], { duration: Math.max(left, 1), fill: 'forwards' });
     if (this.mine && left > 10_000) this.hurry = setTimeout(() => {
       sound.hurry();
       toast('Faltam 10 segundos.');
@@ -299,7 +324,19 @@ export class Board {
   private changed(from?: Map<Tile, DOMRect>, drop?: Drop) {
     this.picked = [];
     this.render(from, drop);
+    const now = this.complete();
+    const news = this.work.table.map((s, i) => (now.has(keyOf(s)) && !this.done.has(keyOf(s)) ? this.setEls[i] : null)).filter((el) => el !== null);
+    news.forEach((el) => el.classList.add('complete'));
+    if (news.length) sound.good();
+    this.done = now;
     this.send({ t: 'draft', serial: this.view!.serial, table: this.work.table });
+  }
+
+  /** Os conjuntos válidos da mesa. */
+  private complete() {
+    const { table } = this.work;
+    const values = engine.values(table);
+    return new Set(table.filter((_, i) => values[i] !== null).map(keyOf));
   }
 
   private back(all: boolean) {
@@ -312,6 +349,13 @@ export class Board {
 
   private placed() {
     return this.view!.hand.filter((t) => !this.work.hand.includes(t));
+  }
+
+  /** Toque no monte. */
+  private draw() {
+    if (!this.mine) return void this.refuse('Espere a sua vez para comprar.');
+    if (this.placed().length) return void this.refuse('Desfaça a jogada para poder comprar.');
+    this.commit();
   }
 
   private commit() {
@@ -578,7 +622,7 @@ export class Board {
     if (!drop || end) return;
     const mesa = this.table.getBoundingClientRect();
     const put = (left: number, top: number, width: number, height: number) =>
-      Object.assign(this.mark.style, { left: `${left - mesa.left}px`, top: `${top - mesa.top + this.table.scrollTop}px`, width: `${width}px`, height: `${height}px` });
+      Object.assign(this.mark.style, { left: `${left - mesa.left - this.table.clientLeft}px`, top: `${top - mesa.top - this.table.clientTop + this.table.scrollTop}px`, width: `${width}px`, height: `${height}px` });
     const line = this.lineEls[drop.line].getBoundingClientRect();
     if (drop.fresh) {
       const above = this.lineEls[drop.line - 1]?.getBoundingClientRect().bottom ?? line.top - 8;
@@ -703,8 +747,8 @@ export class Board {
     for (const [, el] of live) for (const a of el.getAnimations()) a.cancel();
     const hand = new Set(this.work.hand);
     const actor = this.draft ? this.view!.turn : this.view!.last?.player;
-    const chip = this.rivals.querySelector(`[data-seat="${actor}"]`)?.getBoundingClientRect();
-    const pile = this.pool.getBoundingClientRect();
+    const chip = this.plaques.get(actor ?? -1)?.el.getBoundingClientRect();
+    const pile = this.pile.getBoundingClientRect();
     let wait = 0;
     const plans = live.flatMap(([t, el]) => {
       const to = el.getBoundingClientRect();
@@ -738,24 +782,7 @@ export class Board {
     const v = this.view;
     if (!v) return;
     const { seats } = this.room;
-    this.title.replaceChildren(h('strong', {}, 'Cobogó'), h('span', {}, this.room.code ? `Sala ${this.room.code}` : 'Treino'), h('span', {}, `Rodada ${v.round}`));
-    this.pool.replaceChildren(h('i', { class: 'tile back' }), h('span', {}, h('b', {}, String(v.pool)), ' no monte'));
-
-    const n = seats.length;
-    const chips = Array.from({ length: n }, (_, k) => (v.you + k) % n).map((i) => {
-      const p = v.players[i];
-      const s = seats[i];
-      const last = v.last?.player === i ? { draw: 'comprou', pass: 'passou', play: `baixou ${v.last.tiles.length}` }[v.last.kind] : '';
-      const note = !s.online ? 'sem ligação' : last || (p.opened ? 'já abriu' : 'não abriu');
-      const li = h('li', { class: `chip p${i}${v.turn === i && !v.over ? ' now' : ''}${s.online ? '' : ' offline'}` },
-        h('i', { class: 'avatar' }, s.name[0].toUpperCase()),
-        h('span', { class: 'who' }, h('b', {}, i === v.you ? 'Você' : s.name), h('small', {}, note)),
-        h('span', { class: 'count', title: 'Pedras na mão' }, String(i === v.you ? this.work.hand.length : p.count)),
-        h('span', { class: 'score', title: 'Pontos' }, `${p.score} pts`));
-      li.dataset.seat = String(i);
-      return li;
-    });
-    this.rivals.replaceChildren(...chips);
+    this.place.textContent = `${this.room.code ? `Sala ${this.room.code}` : 'Treino'} · Rodada ${v.round}`;
 
     const table = this.shown();
     const values = engine.values(table);
@@ -785,10 +812,12 @@ export class Board {
       h('button', { class: o === this.order ? 'on' : '', 'aria-pressed': String(o === this.order), onclick: () => this.sort(o) }, text))));
 
     const lacking = !this.opened && placed.length > 0 && points < v.options.open;
+    this.paintPlayers(placed.length ? (broken ? 'think' : 'happy') : 'calm');
+    this.paintPile(placed.length > 0);
     let text: string;
     if (v.over) text = 'Fim da rodada';
     else if (!this.mine) text = `Vez de ${seats[v.turn].name}`;
-    else if (broken) text = 'Complete os conjuntos de borda tracejada';
+    else if (broken) text = 'Complete as combinações tracejadas';
     else if (!this.opened && v.options.open) text = placed.length ? `Abertura: ${points} de ${v.options.open} pontos` : `Sua vez. Abra com ${v.options.open} pontos ou compre`;
     else if (placed.length) text = `${placed.length} ${placed.length === 1 ? 'pedra baixada' : 'pedras baixadas'}`;
     else text = this.past.length ? 'Baixe pelo menos uma pedra da mão' : v.pool ? 'Sua vez. Baixe pedras ou compre' : 'Sua vez. O monte acabou';
@@ -799,6 +828,38 @@ export class Board {
     this.undo.disabled = this.reset.disabled = !this.mine || this.sent || !this.past.length;
     this.hint.hidden = !this.room.options.hints;
     this.hint.disabled = !this.mine || this.sent;
+  }
+
+  /** As fichas ficam na página de uma vez para a outra: refeitas, perderiam o balão, o relógio e o piscar. */
+  private paintPlayers(mine: Mood) {
+    const v = this.view!;
+    const { seats } = this.room;
+    const n = seats.length;
+    if (this.plaques.size !== n || !this.plaques.has(v.you) || this.me.firstElementChild !== this.plaques.get(v.you)!.el) {
+      this.plaques.forEach((p) => p.destroy());
+      this.plaques = new Map(seats.map((_, i) => [i, new Plaque(i === v.you ? 'div' : 'li', i)]));
+      this.me.replaceChildren(this.plaques.get(v.you)!.el);
+      this.rivals.replaceChildren(...Array.from({ length: n - 1 }, (_, k) => this.plaques.get((v.you + 1 + k) % n)!.el));
+    }
+    seats.forEach((s, i) => {
+      const p = v.players[i];
+      const now = v.turn === i && !v.over;
+      const last = v.last?.player === i ? { draw: 'comprou', pass: 'passou', play: `baixou ${v.last.tiles.length}` }[v.last.kind] : '';
+      const note = !s.online ? 'sem ligação' : now ? 'pensando…' : last || (p.opened ? 'já abriu' : 'não abriu');
+      const mood: Mood = v.over ? (v.over.winner === i ? 'happy' : 'sad') : i === v.you ? mine : !s.online ? 'sad' : now ? 'think' : v.last?.player === i && v.last.kind === 'play' ? 'happy' : 'calm';
+      this.plaques.get(i)!.update(s, i === v.you ? { count: this.work.hand.length, score: p.score } : p, note, now, mood);
+    });
+  }
+
+  /** O monte baixa conforme as pedras saem. */
+  private paintPile(busy: boolean) {
+    const { pool } = this.view!;
+    const layers = Math.min(5, Math.ceil(pool / 13));
+    if (this.pile.childElementCount !== layers) this.pile.replaceChildren(...Array.from({ length: layers }, (_, i) => h('i', { class: 'tile back', style: `--i:${i}` })));
+    this.left.textContent = String(pool);
+    this.pool.classList.toggle('ready', this.mine && !this.sent && !busy && pool > 0);
+    this.pool.disabled = !pool;
+    this.pool.setAttribute('aria-label', `Comprar uma pedra do monte, que tem ${pool}`);
   }
 
   /** O maior tamanho de pedra com que tudo cabe na mesa. A mão se rearruma se a tela mudar de largura. */
@@ -882,19 +943,20 @@ export class Board {
     else sound.lose();
     const order = seats.map((_, i) => i).sort((a, b) => v.players[b].score - v.players[a].score);
     const list = h('ol', { class: 'ranking' }, ...order.map((i) => h('li', { class: i === over.winner ? 'won' : '' },
-      h('i', { class: `avatar p${i}` }, seats[i].name[0].toUpperCase()),
+      portrait(seats[i].face, i, i === over.winner ? 'happy' : 'sad'),
       h('span', { class: 'who' }, h('b', {}, i === v.you ? 'Você' : seats[i].name), h('small', {}, hands[i].length ? `sobraram ${over.left[i]} pontos` : 'baixou tudo')),
       h('span', { class: 'delta' }, `${over.delta[i] > 0 ? '+' : ''}${over.delta[i]}`),
       h('strong', {}, `${v.players[i].score} pts`),
       h('div', { class: 'sample' }, ...sorted(hands[i], 'suit').map(tilePicture)))));
     const host = this.room.me === 0;
-    const body = h('div', {}, h('p', {}, over.blocked ? 'O monte acabou e ninguém mais jogou: ganha quem ficou com menos pontos na mão.' : `${won ? 'Você baixou' : `${seats[over.winner].name} baixou`} todas as pedras.`), list,
+    const body = h('div', { class: 'outcome' }, h('div', { class: 'champion' }, portrait(seats[over.winner].face, over.winner, 'happy')), h('p', {}, over.blocked ? 'O monte acabou e ninguém mais jogou: ganha quem ficou com menos pontos na mão.' : `${won ? 'Você baixou' : `${seats[over.winner].name} baixou`} todas as pedras.`), list,
       !host && h('p', { class: 'waiting' }, `${seats[0].name} vai abrir a próxima rodada.`));
     const actions = host ? [
       !!this.room.code && h('button', { onclick: () => this.send({ t: 'lobby' }) }, 'Voltar à sala'),
       h('button', { class: 'primary', onclick: () => this.send({ t: 'next' }) }, 'Próxima rodada'),
     ].filter((b) => b !== false) : [];
     actions.unshift(h('button', { onclick: () => this.result?.close() }, 'Ver a mesa'));
+    if (won) leaves();
     this.result = dialog(won ? 'Você ganhou a rodada!' : `${seats[over.winner].name} ganhou a rodada`, body, actions, () => {
       if (!this.view?.over || !this.el.isConnected) return;
       // Fechou para olhar a mesa: deixa um caminho de volta.
@@ -908,6 +970,7 @@ export class Board {
   }
 }
 
+const keyOf = (set: Tile[]) => [...set].sort((a, b) => a - b).join();
 const spotOf = (t: Exclude<Target, { hand: number }>): Spot => ('set' in t ? { set: t.set } : { new: t.new });
 
 function sorted(tiles: Tile[], by: 'suit' | 'number') {
