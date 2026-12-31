@@ -10,12 +10,12 @@ const problems: string[] = [];
 const SOL = 0, MATA = 13, MAR = 26, FLOR = 39, OUTRA = 52, CORINGA = 104;
 const run = (suit: number, a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => suit + a + i - 1);
 
-async function open(hand: number[], table: number[][], viewport = { width: 1200, height: 760 }, hasTouch = false) {
+async function open(hand: number[], table: number[][], viewport = { width: 1200, height: 760 }, hasTouch = false, opened = true) {
   const used = new Set([...hand, ...table.flat()]);
   const rest = Array.from({ length: 106 }, (_, i) => i).filter((t) => !used.has(t));
   const game = {
     options: { deal: 14, open: 30 }, table, pool: rest.slice(14), turn: 0, starter: 0, round: 1, serial: 5, passes: 0, last: null, over: null,
-    players: [{ hand, opened: true, score: 0 }, { hand: rest.slice(0, 14), opened: true, score: 0 }],
+    players: [{ hand, opened, score: 0 }, { hand: rest.slice(0, 14), opened: true, score: 0 }],
   };
   const page = await (await browser.newContext({ viewport, hasTouch })).newPage();
   page.on('pageerror', (e) => problems.push(String(e.stack)));
@@ -184,6 +184,81 @@ try {
   assert(Math.hypot(landed.x - spot.x, landed.y - spot.y) < 4);
   assert.equal(await c.locator('.ghost').count(), 0);
   ok('arrastar com o dedo, para a mesa e dentro da mão');
+
+  // Encostar já combina: ninguém precisa acertar o meio da combinação.
+  const near = async (q: Page, moved: number, next: number, side: 1 | -1, away = 4) => {
+    await still(q);
+    const r = (await q.locator(`.set:has(${tile(next).replace('.game ', '')})`).boundingBox())!;
+    const m = (await q.locator(tile(moved)).boundingBox())!;
+    const y = r.y + r.height / 2 - 3;
+    await drag(q, tile(moved), { x: side > 0 ? r.x + r.width + away + m.width / 2 : r.x - away - m.width / 2, y });
+  };
+  const joined = async (q: Page, tiles: number[]) => (await sets(q)).some((x) => String([...x].sort((a, b) => a - b)) === String(tiles));
+  const e = await open([SOL + 6, SOL + 2, FLOR + 3, FLOR + 4, FLOR + 5, MAR + 0, MATA + 0, SOL + 0], [run(SOL, 4, 6), trio]);
+  await near(e, SOL + 6, SOL + 5, 1);
+  await near(e, SOL + 2, SOL + 5, -1);
+  assert(await joined(e, run(SOL, 3, 7)), 'encostar dos dois lados');
+  ok('encostar a pedra de um lado ou do outro da combinação já encaixa');
+
+  // Uma por uma na mesa, em lugares separados, e depois juntas.
+  const free = (await e.locator('.table').boundingBox())!;
+  const loose = async (t: number) => {
+    await drag(e, tile(t), { x: free.x + 60, y: free.y + free.height - 26 });
+    assert(await joined(e, [t]), 'solta');
+  };
+  await loose(FLOR + 3);
+  await loose(FLOR + 4);
+  await near(e, FLOR + 4, FLOR + 3, 1);
+  assert(await joined(e, run(FLOR, 4, 5)), 'duas soltas viram par');
+  await loose(FLOR + 5);
+  await near(e, FLOR + 5, FLOR + 4, 1);
+  assert(await joined(e, run(FLOR, 4, 6)));
+  ok('pedras soltas na mesa se juntam, mesmo antes de a combinação valer');
+
+  // A combinação inteira, chegando pela esquerda: vale o que está encostando, não a primeira pedra.
+  const g = await open([104], [run(SOL, 1, 3), run(SOL, 4, 6), trio]);
+  await still(g);
+  await drag(g, await grip(g, SOL + 0), '.new-line');
+  assert.equal((await sets(g)).length, 3, 'só mudou de lugar');
+  const now = (await g.locator(`.set:has(${tile(SOL + 3).replace('.game ', '')})`).boundingBox())!;
+  const hold = await grip(g, SOL + 0);
+  await drag(g, hold, { x: now.x - 45, y: now.y + now.height / 2 });
+  assert(await joined(g, run(SOL, 1, 6)));
+  ok('uma combinação encostada em outra vira uma só');
+
+  // Juntar as duas deixa uma combinação a menos: a que vinha depois na fileira não pode atrapalhar.
+  const v = await open([104, 105], [run(SOL, 1, 3), run(SOL, 4, 6), run(MAR, 1, 3), trio]);
+  await still(v);
+  const goal = (await v.locator(`.set:has(${tile(MAR + 0).replace('.game ', '')})`).boundingBox())!;
+  await drag(v, await grip(v, SOL + 3), { x: goal.x - 4, y: goal.y + goal.height / 2 });
+  await drag(v, await grip(v, SOL + 0), tile(SOL + 4));
+  assert(await joined(v, run(SOL, 1, 6)));
+  assert.equal(await v.locator('.held').count(), 0);
+  await drag(v, tile(104), tile(MAR + 8));
+  assert.equal(await v.locator('.held').count(), 0);
+  ok('juntar combinações vizinhas não deixa pedra apagada');
+
+  // Antes de abrir o jogo, explica em vez de largar a pedra solta.
+  const f = await open([SOL + 6, MATA + 3], [run(SOL, 4, 6), trio], undefined, false, false);
+  await drag(f, tile(SOL + 6), tile(SOL + 5));
+  await f.waitForSelector('.toast >> text=Primeiro abra o jogo');
+  assert.equal(await f.locator('.rack .tile').count(), 2);
+  ok('antes de abrir, a pedra volta para a mão com a explicação');
+
+  // Mesa lotada no celular: o que foi solto fica à vista, mesmo com rolagem.
+  const small = { width: 360, height: 640 };
+  for (const n of [9, 12, 15]) {
+    const z = await open([OUTRA + MAR + 12, OUTRA + SOL + 12, 104, 105], full.slice(0, n), small);
+    for (const [t, where] of [[104, 'fim'], [105, 'fim'], [OUTRA + MAR + 12, 'meio']] as const) {
+      await still(z);
+      const m = (await z.locator('.table').boundingBox())!;
+      await drag(z, tile(t), { x: m.x + m.width / 2 + 7, y: where === 'fim' ? m.y + m.height - 12 : m.y + m.height / 2 });
+      const r = (await z.locator(tile(t)).boundingBox())!;
+      assert(r.y >= m.y - 1 && r.y + r.height <= m.y + m.height + 1, `${n} combinações: a pedra ${t} ficou fora da vista (${r.y} em ${m.y}-${m.y + m.height})`);
+    }
+  }
+  ok('com a mesa lotada, a pedra solta continua à vista');
+  assert.equal(await e.evaluate(() => String(getSelection())), '', 'arrastar não seleciona texto');
 
   // Mãos grandes, em telas de todo tamanho: até três prateleiras, tudo dentro da tela.
   const big = Array.from({ length: 28 }, (_, i) => (i * 37) % 104);

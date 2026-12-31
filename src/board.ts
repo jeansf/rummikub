@@ -21,21 +21,30 @@ interface Drag {
   y: number;
   touch: boolean;
   ghost: HTMLElement | null;
+  /** Largura de cada pedra levada, e por onde anda o centro da primeira. */
+  wide: number;
+  at: { x: number; y: number };
   /** Do dedo ao centro da pedra. */
   dx: number;
   dy: number;
   /** Casas da mão antes de arrastar. */
   base: Slots;
   target: Target | null;
+  /** Rola a mesa lotada quando a pedra chega perto da borda. */
+  roll?: ReturnType<typeof setInterval>;
 }
+/** O contorno do que está sendo levado, na tela. */
+type Box = { left: number; right: number; y: number; tall: number };
 
 const RATIO = 1.34;
 /** Espaço entre as pedras da mão. */
 const gap = () => (innerWidth <= 720 ? 3 : 5);
 /** A menor pedra da mesa; abaixo disso ela rola. */
 const MIN = 22;
-/** Distância em que um conjunto ainda puxa a pedra. */
+/** Distância em que um conjunto ainda puxa o centro da pedra. */
 const MAGNET = 16;
+/** Folga entre as bordas em que a pedra conta como encostada. */
+const TOUCH = 12;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class Board {
@@ -46,6 +55,8 @@ export class Board {
   private work: Work = { table: [], hand: [] };
   private past: Work[] = [];
   private draft: Table | null = null;
+  /** Rascunho que chegou enquanto se arrastava uma combinação da mesa. */
+  private late: Table | null = null;
   private picked: Tile[] = [];
   private fresh = new Set<Tile>();
   private drag: Drag | null = null;
@@ -120,6 +131,7 @@ export class Board {
         this.rack,
         this.sorts));
     this.el.addEventListener('pointerdown', this.down);
+    this.el.addEventListener('dragstart', (e) => e.preventDefault());
     this.el.addEventListener('click', this.key);
     addEventListener('pointermove', this.moving);
     addEventListener('pointerup', this.up);
@@ -164,7 +176,7 @@ export class Board {
     const newRound = old?.round !== view.round;
     this.sent = false;
     this.past = [];
-    this.draft = null;
+    this.draft = this.late = null;
     // Quem arruma a mão na vez dos outros não perde a pedra que está segurando.
     if (newRound || this.drag?.ids.some((t) => !view.hand.includes(t))) this.cancel();
     this.picked = this.picked.filter((t) => !newRound && view.hand.includes(t));
@@ -181,6 +193,8 @@ export class Board {
     }
     if (this.order && !this.drag) this.organise();
     this.render(undefined, null, true);
+    // A mão pode ter mudado debaixo da pedra que se segura.
+    if (this.drag) this.drag.base = this.grid.slots;
     this.tick(room.left);
 
     const last = view.last;
@@ -203,9 +217,10 @@ export class Board {
 
   setDraft(serial: number, table: Table) {
     if (!this.view || serial !== this.view.serial || this.mine) return;
-    this.draft = table;
     // Quem está arrumando a mesa vê a novidade quando soltar o conjunto.
-    if (!this.drag?.ghost || this.drag.ids.every((t) => this.work.hand.includes(t))) this.render();
+    if (this.drag && !this.drag.ids.every((t) => this.work.hand.includes(t))) return void (this.late = table);
+    this.draft = table;
+    this.render();
   }
 
   private tick(left: number | null) {
@@ -262,14 +277,16 @@ export class Board {
     }
     if (!this.mine) return this.refuse('Espere a sua vez para mexer nas combinações.');
     if (this.sent) return false;
-    if (!this.opened && ids.some((t) => old.has(t))) {
+    if (!this.opened && (ids.some((t) => old.has(t)) || ('set' in target && this.locked(target.set.at)))) {
       return this.refuse(this.view!.options.open ? `Primeiro abra o jogo com ${this.view!.options.open} pontos da sua mão.` : 'Primeiro abra o jogo com um conjunto só da sua mão.');
     }
     const next = engine.place(table, ids, spotOf(target));
+    // Antes de trocar a mesa: `beside` lê as fileiras, que ainda são as de agora.
+    const drop = 'new' in target ? target.drop : this.beside(ids, target.set.at);
     if (inHand || JSON.stringify(next) !== JSON.stringify(table)) this.past.push(this.work);
     this.work = { table: next, hand: hand.filter((t) => !ids.includes(t)) };
     sound.clack();
-    this.changed(from, 'new' in target ? target.drop : this.beside(ids, target.set.at));
+    this.changed(from, drop);
     return true;
   }
 
@@ -289,6 +306,12 @@ export class Board {
   private fits(ids: Tile[], target: Exclude<Target, { hand: number }>) {
     const next = engine.place(this.work.table, ids, spotOf(target)).filter((s) => s.some((t) => ids.includes(t)));
     return engine.values(next).every((v) => v !== null);
+  }
+
+  /** Alguma destas pedras fica junto das do conjunto `at`, valendo já ou não? */
+  private joins(ids: Tile[], at: number, front: boolean) {
+    const set = this.work.table[at];
+    return engine.place(this.work.table, ids, { set: { at, front } }).some((s) => s.some((t) => ids.includes(t)) && s.some((t) => set.includes(t) && !ids.includes(t)));
   }
 
   /** Conjunto que já estava na mesa, para quem ainda não abriu o jogo. */
@@ -315,7 +338,8 @@ export class Board {
       this.past.push(this.work);
       this.work = { table: [...table, set], hand: hand.filter((t) => !set.includes(t)) };
       sound.many(set.length);
-      return this.changed();
+      this.changed();
+      return this.reveal(set[0]);
     }
     this.refuse('Essa pedra ainda não encaixa em nada.');
     this.paint();
@@ -435,7 +459,7 @@ export class Board {
     // Pela moldura, vai o conjunto inteiro.
     else if (set) ids = [...this.shown()[Number(set.dataset.index)]];
     else return;
-    this.drag = { ids, id: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', ghost: null, dx: 0, dy: 0, base: this.grid.slots, target: null };
+    this.drag = { ids, id: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', ghost: null, wide: 0, at: { x: 0, y: 0 }, dx: 0, dy: 0, base: this.grid.slots, target: null };
   };
 
   /** Toque fora das pedras: leva as escolhidas para lá. */
@@ -457,6 +481,8 @@ export class Board {
     d.ghost = h('div', { class: 'ghost' }, ...d.ids.map(tilePicture));
     d.ghost.style.setProperty('--w', `${r.width}px`);
     document.body.append(d.ghost);
+    d.wide = r.width;
+    d.roll = setInterval(() => this.roll(d), 16);
     this.fresh.delete(id);
     this.table.classList.add('moving');
     this.paint();
@@ -480,7 +506,13 @@ export class Board {
     const x = e.clientX + d.dx;
     const y = e.clientY + d.dy;
     d.ghost!.style.transform = `translate(${x}px, ${y}px)`;
-    const target = this.targetAt(x, y, d.ids);
+    d.at = { x, y };
+    this.track(d);
+  };
+
+  private track(d: Drag) {
+    const { x, y } = d.at;
+    const target = this.targetAt(x, y, d.ids, { left: x - d.wide / 2, right: x - d.wide / 2 + d.ids.length * (d.wide + 2) - 2, y, tall: d.wide * RATIO });
     if (JSON.stringify(target) === JSON.stringify(d.target)) return;
     d.target = target;
     this.aim(target, d.ids);
@@ -489,7 +521,17 @@ export class Board {
     if (!d.ids.every((t) => hand.includes(t))) return;
     const open = target && 'hand' in target ? insert({ ...this.grid, slots: d.base }, hand, d.ids, target.hand) : null;
     this.shelve(open ?? d.base);
-  };
+  }
+
+  private roll(d: Drag) {
+    if (!this.table.classList.contains('full')) return;
+    const r = this.table.getBoundingClientRect();
+    const edge = 26;
+    const step = d.at.y > r.top - 20 && d.at.y < r.top + edge ? -5 : d.at.y > r.bottom - edge && d.at.y <= r.bottom + 6 ? 5 : 0;
+    const before = this.table.scrollTop;
+    this.table.scrollTop += step;
+    if (this.table.scrollTop !== before) this.track(d);
+  }
 
   private up = (e: PointerEvent) => {
     const d = this.drag;
@@ -497,9 +539,15 @@ export class Board {
     this.drag = null;
     if (!d.ghost) return this.touch(d.ids, e.clientX, e.clientY);
     const from = this.drop(d);
-    if (!d.target || !this.move(d.ids, d.target, from)) {
-      this.picked = [];
-      this.render(from);
+    let moved = false;
+    try {
+      moved = !!d.target && this.move(d.ids, d.target, from);
+    } finally {
+      // Aconteça o que acontecer, a pedra solta volta a aparecer em algum lugar.
+      if (!moved) {
+        this.picked = [];
+        this.render(from);
+      }
     }
   };
 
@@ -508,6 +556,8 @@ export class Board {
     const from = new Map<Tile, DOMRect>();
     [...d.ghost!.children].forEach((el, i) => from.set(d.ids[i], el.getBoundingClientRect()));
     d.ghost!.remove();
+    clearInterval(d.roll);
+    if (this.late) [this.draft, this.late] = [this.late, null];
     this.grid.slots = d.base;
     this.aim(null, []);
     this.setEls.forEach((el) => el.classList.remove('can'));
@@ -558,7 +608,7 @@ export class Board {
   }
 
   /** O destino mais próximo do ponto: um conjunto, um vão da mesa ou uma casa da mão. */
-  private targetAt(x: number, y: number, ids: Tile[]): Target | null {
+  private targetAt(x: number, y: number, ids: Tile[], box: Box | null = null): Target | null {
     const mesa = this.table.getBoundingClientRect();
     if (y > mesa.bottom + 6) {
       const first = this.rack.querySelector('.shelf')!.getBoundingClientRect();
@@ -569,6 +619,8 @@ export class Board {
       return { hand: clamp((y - first.top) / pitch, this.grid.rows) * this.grid.cols + clamp((x - first.left) / w, this.grid.cols) };
     }
     if (y < mesa.top - 20 || x < mesa.left || x > mesa.right) return null;
+    const join = this.joining(ids, box ?? { left: x, right: x, y, tall: 0 });
+    if (join) return join;
     const table = this.shown();
     const fresh = (line: number): Target => ({ new: { at: table.length }, drop: { ids, line, before: null, fresh: true } });
     const lines = this.lineEls.map((el) => el.getBoundingClientRect());
@@ -594,16 +646,43 @@ export class Board {
       const at = row[near];
       const front = x < boxes[near].left + boxes[near].width / 2;
       const spot = { set: { at, front } };
-      // Uma combinação sobre outra: junta se der; senão, só troca de lugar. Antes de abrir, a pedra fica ao lado.
-      const swap = whole && (table[at].every((t) => ids.includes(t)) || !this.mine || this.locked(at) || !this.canTake(ids) || !this.fits(ids, spot));
-      return swap || (this.mine && this.locked(at)) ? into(front ? near : near + 1) : spot;
+      // Uma combinação sobre outra com que não se junta só troca de lugar. Antes de abrir, a pedra fica ao lado
+      // das que já estavam, a não ser que coubesse nelas: aí ela volta para a mão, com a explicação.
+      return whole || (this.mine && this.locked(at) && !this.fits(ids, spot)) ? into(front ? near : near + 1) : spot;
     }
     const next = boxes.findIndex((r) => r.top > y || (r.bottom >= y && r.left + r.width / 2 > x));
     return into(next < 0 ? boxes.length : next);
   }
 
+  /** O conjunto em que as pedras se encaixam, entre os que elas tocam: vale a borda, e não só o centro. */
+  private joining(ids: Tile[], box: Box): Target | null {
+    if (!this.mine || this.sent || !this.canTake(ids)) return null;
+    const { table } = this.work;
+    const values = engine.values(table);
+    const mid = (box.left + box.right) / 2;
+    // Duas combinações prontas lado a lado podem ser só arrumação: para juntá-las é preciso pôr uma sobre a outra.
+    const ready = this.whole(ids) && table.some((s, i) => values[i] !== null && s.every((t) => ids.includes(t)));
+    let best: Target | null = null;
+    let least = Infinity;
+    this.setEls.forEach((el, at) => {
+      if (this.locked(at) || ids.some((t) => table[at].includes(t))) return;
+      const r = el.getBoundingClientRect();
+      const gap = Math.max(r.left - box.right, box.left - r.right);
+      const off = Math.abs(box.y - (r.top + r.bottom) / 2);
+      const reach = ready && values[at] !== null ? -Math.min(14, (box.right - box.left) / 4) : box.tall ? TOUCH : MAGNET;
+      if (gap > reach || off > (box.tall ? box.tall * 0.6 : r.height / 2)) return;
+      const front = mid < r.left + r.width / 2;
+      if (!this.joins(ids, at, front)) return;
+      const spot = { set: { at, front } };
+      // Entre dois possíveis, o mais perto; e uma combinação que passa a valer ganha de uma por terminar.
+      const far = Math.max(r.left - mid, 0, mid - r.right) + off / 2 + (this.fits(ids, spot) ? 0 : 24);
+      if (far < least) [best, least] = [spot, far];
+    });
+    return best;
+  }
+
   private aim(t: Target | null, ids: Tile[]) {
-    const spot = t && !('hand' in t) && ((this.mine && this.canTake(ids)) || ('new' in t && this.whole(ids))) ? t : null;
+    const spot = t && !('hand' in t) && ((this.mine && this.canTake(ids)) || ('new' in t && this.whole(ids))) && !('set' in t && this.locked(t.set.at)) ? t : null;
     const good = spot !== null && 'set' in spot && this.fits(ids, spot);
     this.setEls.forEach((el, i) => {
       const hit = !!spot && 'set' in spot && spot.set.at === i;
@@ -649,6 +728,7 @@ export class Board {
 
   /** Remonta mesa e mão e anima cada pedra de onde estava, ou de `from`, para onde foi. */
   private render(from?: Map<Tile, DOMRect>, drop: Drop | null = null, tidy = false) {
+    const scrolled = this.table.scrollTop;
     const before = this.positions();
     from?.forEach((r, t) => before.set(t, r));
     // A mão primeiro: é ela que diz quanto sobra para a mesa.
@@ -672,7 +752,19 @@ export class Board {
     this.table.replaceChildren(this.light, ...this.lineEls, this.newLine, this.mark);
     this.paint();
     this.fit();
+    this.table.scrollTop = scrolled;
+    if (drop) this.reveal(drop.ids[0]);
     this.glide(before, true);
+  }
+
+  /** Com a mesa lotada, rola até a pedra: solta fora da vista, pareceria ter sumido. */
+  private reveal(id: Tile) {
+    const set = this.tiles.get(id)?.closest('.set')?.getBoundingClientRect();
+    if (!set || !this.table.classList.contains('full')) return;
+    const top = this.table.getBoundingClientRect().top + this.table.clientTop + 6;
+    const bottom = top + this.table.clientHeight - 12;
+    if (set.top < top) this.table.scrollTop -= top - set.top;
+    else if (set.bottom > bottom) this.table.scrollTop += set.bottom - bottom;
   }
 
   /** A fileira de um conjunto que chegou: a primeira com folga; senão uma nova, se não encolher as pedras. */

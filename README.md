@@ -19,6 +19,7 @@ npm run engine   # recompila o motor (alvo wasm32-unknown-unknown)
 npm test         # testes do motor, das fileiras da mesa e das prateleiras da mão
 npm run e2e      # duas pessoas jogando uma rodada inteira, em navegadores separados
 npm run e2e:movimentos   # arrastar, encaixar, dividir e arrumar a mão, em três tamanhos de tela
+npm run e2e:acaso        # arrasta ao acaso e confere que nenhuma pedra some
 npm run e2e:telas        # partidas contra o computador em cinco tamanhos de tela; SHOTS=pasta guarda fotos
 ```
 

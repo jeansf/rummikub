@@ -1,6 +1,6 @@
 {
   "name": "cobogo",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "e2e": "vite build && node e2e/partida.ts",
     "e2e:movimentos": "vite build && node e2e/movimentos.ts",
+    "e2e:acaso": "vite build && node e2e/acaso.ts",
     "e2e:telas": "vite build && node e2e/telas.ts",
     "publicar": "bash scripts/publish.sh"
   },

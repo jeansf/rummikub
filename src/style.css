@@ -141,7 +141,8 @@ button.tile, button.tile:hover:not(:disabled) { background: radial-gradient(120%
   background: radial-gradient(75vmax 40vmax at 50% 0, #1b4674, transparent), var(--night);
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .game::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #ffe3a8; opacity: .045; mask: var(--leaf) center top / 66px; }
-.game { z-index: 0; }
+/* Texto selecionado faria o navegador tomar para si o próximo arrasto. */
+.game { z-index: 0; user-select: none; -webkit-user-select: none; }
 .game header { display: contents; }
 .title { grid-area: 1 / 1; display: grid; align-content: center; gap: 5px; padding-left: 16px; min-width: 0; white-space: nowrap; color: var(--sky); font-size: 13.5px; }
 .title strong { display: flex; gap: 2px; --w: 22px; } .title .tile svg { display: none; }
@@ -201,7 +202,7 @@ button.tile, button.tile:hover:not(:disabled) { background: radial-gradient(120%
 .table.bare::after { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; content: 'A mesa está vazia. Quem abre o jogo?'; color: rgb(251 246 233 / .75); font-size: 18px; font-weight: 600; }
 .set { position: relative; display: flex; gap: 2px; padding: 5px 5px 14px; border-radius: 12px; border: 2px solid transparent; background: rgb(7 31 61 / .28); transition: background .12s, border-color .12s; }
 /* Alça: por ela se leva o conjunto inteiro. */
-.set { cursor: grab; }
+.set { cursor: grab; touch-action: none; }
 .set::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: rgb(156 198 236 / .5); }
 .set.broken { border: 2px dashed #ff9ec7; background: rgb(192 31 110 / .25); }
 .set.locked { opacity: .72; }
@@ -345,7 +346,7 @@ dialog:has(.champion) h2 { text-align: center; }
   .rivals:has(> :nth-child(3)) .plaque { display: flex; gap: 5px; padding: 2px 4px 2px 2px; border-radius: 22px; } .rivals:has(> :nth-child(3)) .who { display: none; } .rivals:has(> :nth-child(3)) .score { bottom: -5px; left: 23px; }
   .stage { padding-bottom: 9px; } .dock { padding: 9px 8px 6px; gap: 6px; } .tools button { min-height: 40px !important; } .sorts button { min-height: 28px; } .toasts { top: 120px; }
 }
-@media (max-width: 380px) { .sorts > span { display: none; } }
+@media (max-width: 380px) { .tools .main { font-size: 14px; } .sorts > span { display: none; } }
 @media (max-width: 1100px) { .fan { display: none; } .rivals .plaque { gap: 8px; } .rivals .plaque, .rivals:has(> :nth-child(3)) .plaque { width: 168px; } }
 /* Celular deitado: tudo o que não é pedra encolhe. */
 @media (max-height: 480px) {
